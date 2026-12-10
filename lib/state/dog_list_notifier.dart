@@ -1,4 +1,6 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../core/api_exceptions.dart';
 import '../models/dog.dart';
 import '../models/page_result.dart';
 import '../models/queries.dart';
@@ -15,6 +17,7 @@ class DogListNotifier extends ChangeNotifier {
   LoadStatus _status = LoadStatus.idle;
   String? _error;
   final Set<int> _selected = {};
+  CancelToken? _cancelToken;
 
   DogQuery get query => _query;
   PageResult<Dog> get result => _result;
@@ -24,15 +27,20 @@ class DogListNotifier extends ChangeNotifier {
   bool get hasSelection => _selected.isNotEmpty;
 
   Future<void> load() async {
+    _cancelToken?.cancel('Новый запрос');
+    _cancelToken = CancelToken();
     _status = LoadStatus.loading;
     _error = null;
     notifyListeners();
     try {
-      _result = await _repository.find(_query);
+      _result = await _repository.find(_query, cancelToken: _cancelToken);
       _status = LoadStatus.success;
-    } catch (e) {
-      _error = 'Не удалось загрузить список: $e';
+    } on ApiException catch (e) {
+      _error = e.message;
       _status = LoadStatus.error;
+    } catch (_) {
+      _status = LoadStatus.error;
+      _error = 'Не удалось загрузить список';
     }
     notifyListeners();
   }

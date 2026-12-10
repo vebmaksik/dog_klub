@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../core/api_exceptions.dart';
 import '../core/form_fields.dart';
 import '../core/theme.dart';
 import '../core/validators.dart';
 import '../models/user.dart';
-import '../repositories/persistent_repositories.dart';
+import '../repositories/api_repositories.dart';
 
 class OwnerFormScreen extends StatefulWidget {
   final int? id;
@@ -22,6 +23,7 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
+  Map<String, String> _serverErrors = {};
 
   @override
   void initState() {
@@ -31,21 +33,23 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
     _email.addListener(_markDirty);
   }
 
-  void _markDirty() {
-    if (!_dirty) setState(() => _dirty = true);
-  }
+  void _markDirty() { if (!_dirty) setState(() => _dirty = true); }
 
   Future<void> _bootstrap() async {
-    if (widget.id != null) {
-      final repo = context.read<PersistentOwnerRepository>();
-      final u = await repo.byId(widget.id!);
-      if (u != null) {
-        _name.text = u.fullName;
-        _email.text = u.email;
+    try {
+      if (widget.id != null) {
+        final repo = context.read<ApiOwnerRepository>();
+        final u = await repo.byId(widget.id!);
+        if (u != null) {
+          _name.text = u.fullName;
+          _email.text = u.email;
+        }
       }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-    if (!mounted) return;
-    setState(() => _loading = false);
   }
 
   @override
@@ -56,42 +60,29 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
   }
 
   Future<void> _save() async {
+    setState(() => _serverErrors = {});
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    final repo = context.read<PersistentOwnerRepository>();
+    final repo = context.read<ApiOwnerRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.of(context);
     try {
-      final exists = await repo.emailExists(_email.text, excludeId: widget.id);
-      if (!mounted) return;
-      if (exists) {
-        setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Владелец с такой почтой уже есть')),
-        );
-        return;
-      }
       if (widget.id == null) {
-        await repo.create(
-          User(
-            id: 0,
-            fullName: _name.text.trim(),
-            email: _email.text.trim(),
-            role: UserRole.owner,
-          ),
-        );
+        await repo.create(User(id: 0, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.owner));
       } else {
-        final existing = await repo.byId(widget.id!);
-        if (existing != null) {
-          await repo.update(
-            existing.copyWith(
-              fullName: _name.text.trim(),
-              email: _email.text.trim(),
-            ),
-          );
-        }
+        await repo.update(User(id: widget.id!, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.owner));
       }
       if (!mounted) return;
       _dirty = false;
-      context.pop();
+      router.pop();
+    } on ValidationException catch (e) {
+      if (!mounted) return;
+      setState(() => _serverErrors = e.errors);
+      _formKey.currentState!.validate();
+    } on ConflictException catch (e) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on ApiException catch (e) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -105,14 +96,8 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
         title: const Text('Несохранённые изменения'),
         content: const Text('Уйти без сохранения?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Остаться'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Уйти'),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Остаться')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Уйти')),
         ],
       ),
     );
@@ -121,18 +106,15 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppTheme.accent),
-      );
-    }
+    if (_loading) return const Center(child: CircularProgressIndicator(color: AppTheme.accent));
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        final router = GoRouter.of(context);
         final ok = await _confirmLeave();
         if (!mounted) return;
-        if (ok) context.pop();
+        if (ok) router.pop();
       },
       child: EntityFormScaffold(
         title: widget.id == null ? 'Новый владелец' : 'Редактирование',
@@ -140,23 +122,30 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
         saving: _saving,
         onSave: _save,
         onCancel: () async {
+          final router = GoRouter.of(context);
           final ok = await _confirmLeave();
           if (!mounted) return;
-          if (ok) context.pop();
+          if (ok) router.pop();
         },
         fields: [
           TextFormField(
             controller: _name,
             decoration: const InputDecoration(labelText: 'ФИО'),
-            validator: (v) => Validators.combine([
-              () => Validators.required(v, message: 'Введите ФИО'),
-              () => Validators.maxLength(v, 80),
-            ]),
+            validator: (v) {
+              if (_serverErrors.containsKey('fullName')) return _serverErrors['fullName'];
+              return Validators.combine([
+                () => Validators.required(v, message: 'Введите ФИО'),
+                () => Validators.maxLength(v, 80),
+              ]);
+            },
           ),
           TextFormField(
             controller: _email,
             decoration: const InputDecoration(labelText: 'Почта'),
-            validator: Validators.email,
+            validator: (v) {
+              if (_serverErrors.containsKey('email')) return _serverErrors['email'];
+              return Validators.email(v);
+            },
           ),
         ],
       ),

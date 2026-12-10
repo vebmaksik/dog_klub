@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../core/api_exceptions.dart';
 import '../core/form_fields.dart';
 import '../core/theme.dart';
 import '../core/validators.dart';
 import '../models/venue.dart';
-import '../repositories/persistent_repositories.dart';
+import '../repositories/api_repositories.dart';
 
 class VenueFormScreen extends StatefulWidget {
   final int? id;
@@ -24,6 +25,7 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
+  Map<String, String> _serverErrors = {};
 
   @override
   void initState() {
@@ -35,23 +37,25 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
     _capacity.addListener(_markDirty);
   }
 
-  void _markDirty() {
-    if (!_dirty) setState(() => _dirty = true);
-  }
+  void _markDirty() { if (!_dirty) setState(() => _dirty = true); }
 
   Future<void> _bootstrap() async {
-    if (widget.id != null) {
-      final repo = context.read<PersistentVenueRepository>();
-      final v = await repo.byId(widget.id!);
-      if (v != null) {
-        _name.text = v.name;
-        _address.text = v.address;
-        _surface.text = v.surface;
-        _capacity.text = '${v.capacity}';
+    try {
+      if (widget.id != null) {
+        final repo = context.read<ApiVenueRepository>();
+        final v = await repo.byId(widget.id!);
+        if (v != null) {
+          _name.text = v.name;
+          _address.text = v.address;
+          _surface.text = v.surface;
+          _capacity.text = '${v.capacity}';
+        }
       }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-    if (!mounted) return;
-    setState(() => _loading = false);
   }
 
   @override
@@ -64,36 +68,36 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
   }
 
   Future<void> _save() async {
+    setState(() => _serverErrors = {});
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    final repo = context.read<PersistentVenueRepository>();
+    final repo = context.read<ApiVenueRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.of(context);
     try {
+      final v = Venue(
+        id: widget.id ?? 0,
+        name: _name.text.trim(),
+        address: _address.text.trim(),
+        surface: _surface.text.trim(),
+        capacity: int.parse(_capacity.text.trim()),
+      );
       if (widget.id == null) {
-        await repo.create(
-          Venue(
-            id: 0,
-            name: _name.text.trim(),
-            address: _address.text.trim(),
-            surface: _surface.text.trim(),
-            capacity: int.parse(_capacity.text.trim()),
-          ),
-        );
+        await repo.create(v);
       } else {
-        final existing = await repo.byId(widget.id!);
-        if (existing != null) {
-          await repo.update(
-            existing.copyWith(
-              name: _name.text.trim(),
-              address: _address.text.trim(),
-              surface: _surface.text.trim(),
-              capacity: int.parse(_capacity.text.trim()),
-            ),
-          );
-        }
+        await repo.update(v);
       }
       if (!mounted) return;
       _dirty = false;
-      context.pop();
+      router.pop();
+    } on ValidationException catch (e) {
+      if (!mounted) return;
+      setState(() => _serverErrors = e.errors);
+      _formKey.currentState!.validate();
+    } on ConflictException catch (e) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on ApiException catch (e) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -107,14 +111,8 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
         title: const Text('Несохранённые изменения'),
         content: const Text('Уйти без сохранения?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Остаться'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Уйти'),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Остаться')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Уйти')),
         ],
       ),
     );
@@ -123,18 +121,15 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppTheme.accent),
-      );
-    }
+    if (_loading) return const Center(child: CircularProgressIndicator(color: AppTheme.accent));
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        final router = GoRouter.of(context);
         final ok = await _confirmLeave();
         if (!mounted) return;
-        if (ok) context.pop();
+        if (ok) router.pop();
       },
       child: EntityFormScaffold(
         title: widget.id == null ? 'Новая площадка' : 'Редактирование',
@@ -142,39 +137,50 @@ class _VenueFormScreenState extends State<VenueFormScreen> {
         saving: _saving,
         onSave: _save,
         onCancel: () async {
+          final router = GoRouter.of(context);
           final ok = await _confirmLeave();
           if (!mounted) return;
-          if (ok) context.pop();
+          if (ok) router.pop();
         },
         fields: [
           TextFormField(
             controller: _name,
             decoration: const InputDecoration(labelText: 'Название'),
-            validator: (v) => Validators.combine([
-              () => Validators.required(v, message: 'Введите название'),
-              () => Validators.maxLength(v, 60),
-            ]),
+            validator: (v) {
+              if (_serverErrors.containsKey('name')) return _serverErrors['name'];
+              return Validators.combine([
+                () => Validators.required(v, message: 'Введите название'),
+                () => Validators.maxLength(v, 60),
+              ]);
+            },
           ),
           TextFormField(
             controller: _address,
             decoration: const InputDecoration(labelText: 'Адрес'),
-            validator: (v) => Validators.combine([
-              () => Validators.required(v, message: 'Введите адрес'),
-              () => Validators.maxLength(v, 120),
-            ]),
+            validator: (v) {
+              if (_serverErrors.containsKey('address')) return _serverErrors['address'];
+              return Validators.combine([
+                () => Validators.required(v, message: 'Введите адрес'),
+                () => Validators.maxLength(v, 120),
+              ]);
+            },
           ),
           TextFormField(
             controller: _surface,
             decoration: const InputDecoration(labelText: 'Покрытие'),
-            validator: (v) =>
-                Validators.required(v, message: 'Введите покрытие'),
+            validator: (v) {
+              if (_serverErrors.containsKey('surface')) return _serverErrors['surface'];
+              return Validators.required(v, message: 'Введите покрытие');
+            },
           ),
           TextFormField(
             controller: _capacity,
             decoration: const InputDecoration(labelText: 'Вместимость, собак'),
             keyboardType: TextInputType.number,
-            validator: (v) =>
-                Validators.intInRange(v, 1, 200, label: 'Вместимость'),
+            validator: (v) {
+              if (_serverErrors.containsKey('capacity')) return _serverErrors['capacity'];
+              return Validators.intInRange(v, 1, 200, label: 'Вместимость');
+            },
           ),
         ],
       ),

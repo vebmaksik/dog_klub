@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
-import '../data/seed_data.dart';
 import '../models/competition_entry.dart';
 import '../state/competition_list_notifier.dart';
 
@@ -12,8 +11,6 @@ class CompetitionsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = context.watch<CompetitionListNotifier>();
-    final venueById = {for (final v in seedVenues) v.id: v.name};
-    final dogById = {for (final d in seedDogs) d.id: d.name};
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -22,10 +19,7 @@ class CompetitionsScreen extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                'Соревнования',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
+              Text('Соревнования', style: Theme.of(context).textTheme.headlineSmall),
               const Spacer(),
               FilledButton.icon(
                 onPressed: () => context.go('/competitions/new'),
@@ -36,8 +30,17 @@ class CompetitionsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           if (n.loading)
-            const Center(
-              child: CircularProgressIndicator(color: AppTheme.accent),
+            const Center(child: CircularProgressIndicator(color: AppTheme.accent))
+          else if (n.error != null)
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(n.error!, style: const TextStyle(color: AppTheme.danger)),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(onPressed: () => n.load(), icon: const Icon(Icons.refresh), label: const Text('Повторить')),
+                ],
+              ),
             )
           else
             Wrap(
@@ -51,51 +54,26 @@ class CompetitionsScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            c.title,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
+                          Text(c.title, style: Theme.of(context).textTheme.titleMedium),
                           const SizedBox(height: 4),
-                          Text(
-                            'Дисциплина: ${c.discipline}',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                          Text(
-                            'Площадка: ${venueById[c.venueId] ?? '—'}',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                          Text(
-                            'Дата: ${c.date.day.toString().padLeft(2, '0')}.'
-                            '${c.date.month.toString().padLeft(2, '0')}.'
-                            '${c.date.year}',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
+                          Text('Дисциплина: ${c.discipline}', style: const TextStyle(color: AppTheme.textMuted)),
+                          Text('Дата: ${c.date.day.toString().padLeft(2, '0')}.${c.date.month.toString().padLeft(2, '0')}.${c.date.year}', style: const TextStyle(color: AppTheme.textMuted)),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 8,
                             children: [
                               TextButton.icon(
-                                onPressed: () =>
-                                    context.go('/competitions/${c.id}/edit'),
-                                icon: const Icon(
-                                  Icons.edit,
-                                  size: 18,
-                                  color: AppTheme.accentSoft,
-                                ),
+                                onPressed: () => context.go('/competitions/${c.id}/edit'),
+                                icon: const Icon(Icons.edit, size: 18, color: AppTheme.accentSoft),
                                 label: const Text('Изменить'),
                               ),
                               OutlinedButton(
                                 onPressed: () => n.toggleEntries(c.id),
-                                child: Text(
-                                  n.isExpanded(c.id)
-                                      ? 'Скрыть участников'
-                                      : 'Участники',
-                                ),
+                                child: Text(n.isExpanded(c.id) ? 'Скрыть участников' : 'Участники'),
                               ),
                             ],
                           ),
-                          if (n.isExpanded(c.id) &&
-                              n.entries[c.id] != null) ...[
+                          if (n.isExpanded(c.id) && n.entries[c.id] != null) ...[
                             const SizedBox(height: 8),
                             for (final e in n.entries[c.id]!)
                               Padding(
@@ -104,20 +82,12 @@ class CompetitionsScreen extends StatelessWidget {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        '${dogById[e.dogId] ?? 'Собака ${e.dogId}'} — '
-                                        '${_statusLabel(e.status)}',
-                                        style: const TextStyle(
-                                          color: AppTheme.textPrimary,
-                                        ),
+                                        'Собака #${e.dogId} — ${_statusLabel(e.status)}',
+                                        style: const TextStyle(color: AppTheme.textPrimary),
                                       ),
                                     ),
                                     if (e.place != null)
-                                      Text(
-                                        '${e.place} место',
-                                        style: const TextStyle(
-                                          color: AppTheme.accent,
-                                        ),
-                                      ),
+                                      Text('${e.place} место', style: const TextStyle(color: AppTheme.accent)),
                                   ],
                                 ),
                               ),
@@ -134,9 +104,9 @@ class CompetitionsScreen extends StatelessWidget {
   }
 
   String _statusLabel(EntryStatus s) => switch (s) {
-    EntryStatus.pending => 'ожидает',
-    EntryStatus.approved => 'подтверждена',
-    EntryStatus.rejected => 'отклонена',
-    EntryStatus.completed => 'завершена',
-  };
+        EntryStatus.pending => 'ожидает',
+        EntryStatus.approved => 'подтверждена',
+        EntryStatus.rejected => 'отклонена',
+        EntryStatus.completed => 'завершена',
+      };
 }

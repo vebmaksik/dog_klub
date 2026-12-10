@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../core/api_exceptions.dart';
 import '../core/form_fields.dart';
 import '../core/theme.dart';
+import '../core/validators.dart';
 import '../models/dog.dart';
-import '../repositories/persistent_repositories.dart';
+import '../repositories/api_dog_repository.dart';
+import '../repositories/api_repositories.dart';
 import '../state/dog_list_notifier.dart';
 
 class DogFormScreen extends StatefulWidget {
@@ -25,10 +28,10 @@ class _DogFormScreenState extends State<DogFormScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
+  Map<String, String> _serverErrors = {};
 
-  List<DropdownOption> _allBreeds = [];
-  List<DropdownOption> _filteredOwners = [];
-  List<DropdownOption> _allOwners = [];
+  List<DropdownOption> _breeds = [];
+  List<DropdownOption> _owners = [];
 
   @override
   void initState() {
@@ -43,48 +46,35 @@ class _DogFormScreenState extends State<DogFormScreen> {
   }
 
   Future<void> _bootstrap() async {
-    final breedRepo = context.read<PersistentBreedRepository>();
-    final ownerRepo = context.read<PersistentOwnerRepository>();
-    final dogRepo = context.read<PersistentDogRepository>();
+    try {
+      final breedRepo = context.read<ApiBreedRepository>();
+      final ownerRepo = context.read<ApiOwnerRepository>();
+      final dogRepo = context.read<ApiDogRepository>();
 
-    final breeds = await breedRepo.all();
-    final owners = await ownerRepo.all();
-    _allBreeds = [for (final b in breeds) DropdownOption(b.id, b.name)];
-    _allOwners = [for (final u in owners) DropdownOption(u.id, u.fullName)];
+      final breeds = await breedRepo.all();
+      final owners = await ownerRepo.all();
+      _breeds = [for (final b in breeds) DropdownOption(b.id, b.name)];
+      _owners = [for (final u in owners) DropdownOption(u.id, u.fullName)];
 
-    if (widget.dogId != null) {
-      final dog = await dogRepo.findById(widget.dogId!);
-      if (dog != null) {
-        _name.text = dog.name;
-        _notes.text = dog.notes ?? '';
-        _breedId = dog.breedId;
-        _ownerId = dog.ownerId;
-        _birthDate = dog.birthDate;
-        await _applyCascade(dog.breedId);
-      }
-    } else {
-      _filteredOwners = [..._allOwners];
-    }
-    if (!mounted) return;
-    setState(() => _loading = false);
-  }
-
-  Future<void> _applyCascade(int breedId) async {
-    final dogRepo = context.read<PersistentDogRepository>();
-    final allowed = await dogRepo.ownersWithBreed(breedId);
-    if (!mounted) return;
-    setState(() {
-      if (allowed.isEmpty) {
-        _filteredOwners = [..._allOwners];
-      } else {
-        _filteredOwners = _allOwners
-            .where((o) => allowed.contains(o.value))
-            .toList();
-        if (!_filteredOwners.any((o) => o.value == _ownerId)) {
-          _ownerId = _filteredOwners.first.value;
+      if (widget.dogId != null) {
+        final dog = await dogRepo.findById(widget.dogId!);
+        if (dog != null) {
+          _name.text = dog.name;
+          _notes.text = dog.notes ?? '';
+          _breedId = dog.breedId;
+          _ownerId = dog.ownerId;
+          _birthDate = dog.birthDate;
         }
       }
-    });
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось загрузить форму: ${e.message}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -95,55 +85,52 @@ class _DogFormScreenState extends State<DogFormScreen> {
   }
 
   Future<void> _save() async {
+    setState(() => _serverErrors = {});
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    final repo = context.read<PersistentDogRepository>();
+    final repo = context.read<ApiDogRepository>();
     final notifier = context.read<DogListNotifier>();
     final messenger = ScaffoldMessenger.of(context);
     final router = GoRouter.of(context);
     try {
+      final dog = Dog(
+        id: widget.dogId ?? 0,
+        name: _name.text.trim(),
+        breedId: _breedId!,
+        birthDate: _birthDate!,
+        ownerId: _ownerId!,
+        notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+      );
       if (widget.dogId == null) {
-        await repo.create(
-          Dog(
-            id: 0,
-            name: _name.text.trim(),
-            breedId: _breedId!,
-            birthDate: _birthDate!,
-            ownerId: _ownerId!,
-            notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
-          ),
-        );
+        await repo.create(dog);
       } else {
-        final existing = await repo.findById(widget.dogId!);
-        if (existing != null) {
-          await repo.update(
-            existing.copyWith(
-              name: _name.text.trim(),
-              breedId: _breedId,
-              birthDate: _birthDate,
-              ownerId: _ownerId,
-              notes: _notes.text.trim(),
-            ),
-          );
-        }
+        await repo.update(dog);
       }
       await notifier.refresh();
       if (!mounted) return;
       _dirty = false;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            widget.dogId == null ? 'Собака добавлена' : 'Изменения сохранены',
-          ),
+          content: Text(widget.dogId == null
+              ? 'Собака добавлена'
+              : 'Изменения сохранены'),
           backgroundColor: AppTheme.surfaceAlt,
           behavior: SnackBarBehavior.floating,
         ),
       );
       router.go('/dogs');
-    } catch (e) {
+    } on ValidationException catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      messenger.showSnackBar(SnackBar(content: Text('Ошибка сохранения: $e')));
+      setState(() => _serverErrors = e.errors);
+      _formKey.currentState!.validate();
+    } on ConflictException catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -173,8 +160,7 @@ class _DogFormScreenState extends State<DogFormScreen> {
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(
-        child: CircularProgressIndicator(color: AppTheme.accent),
-      );
+          child: CircularProgressIndicator(color: AppTheme.accent));
     }
     return PopScope(
       canPop: false,
@@ -197,84 +183,85 @@ class _DogFormScreenState extends State<DogFormScreen> {
           if (ok) router.go('/dogs');
         },
         fields: [
-          DynamicFormField(
-            spec: const FieldSpec(
-              key: 'name',
-              label: 'Кличка',
-              kind: FieldKind.text,
-              maxLength: 40,
-            ),
-            initialText: _name.text,
-            onChanged: (k, v) {
-              _name.text = v as String? ?? '';
-              _markDirty();
+          TextFormField(
+            controller: _name,
+            decoration: const InputDecoration(labelText: 'Кличка'),
+            validator: (v) {
+              if (_serverErrors.containsKey('name')) return _serverErrors['name'];
+              return Validators.combine([
+                () => Validators.required(v, message: 'Введите кличку'),
+                () => Validators.maxLength(v, 40),
+              ]);
             },
           ),
-          DynamicFormField(
-            spec: FieldSpec(
-              key: 'breedId',
-              label: 'Порода',
-              kind: FieldKind.dropdown,
-              options: _allBreeds,
-            ),
-            initialDropdown: _breedId,
-            onChanged: (k, v) async {
-              setState(() {
-                _breedId = v as int?;
-                _dirty = true;
-              });
-              if (_breedId != null) await _applyCascade(_breedId!);
+          DropdownButtonFormField<int>(
+            initialValue: _breedId,
+            decoration: const InputDecoration(labelText: 'Порода'),
+            items: [
+              for (final b in _breeds)
+                DropdownMenuItem(value: b.value, child: Text(b.label)),
+            ],
+            validator: (v) {
+              if (_serverErrors.containsKey('breedId')) return _serverErrors['breedId'];
+              return v == null ? 'Выберите породу' : null;
             },
+            onChanged: (v) => setState(() {
+              _breedId = v;
+              _dirty = true;
+            }),
           ),
-          DynamicFormField(
-            spec: FieldSpec(
-              key: 'ownerId',
-              label: 'Владелец',
-              kind: FieldKind.dropdown,
-              options: _filteredOwners,
-            ),
-            initialDropdown: _ownerId,
-            onChanged: (k, v) {
-              setState(() {
-                _ownerId = v as int?;
-                _dirty = true;
-              });
+          DropdownButtonFormField<int>(
+            initialValue: _ownerId,
+            decoration: const InputDecoration(labelText: 'Владелец'),
+            items: [
+              for (final o in _owners)
+                DropdownMenuItem(value: o.value, child: Text(o.label)),
+            ],
+            validator: (v) {
+              if (_serverErrors.containsKey('ownerId')) return _serverErrors['ownerId'];
+              return v == null ? 'Выберите владельца' : null;
             },
+            onChanged: (v) => setState(() {
+              _ownerId = v;
+              _dirty = true;
+            }),
           ),
-          DynamicFormField(
-            spec: const FieldSpec(
-              key: 'birthDate',
-              label: 'Дата рождения',
-              kind: FieldKind.date,
-            ),
-            initialDate: _birthDate,
-            onChanged: (k, v) {
-              setState(() {
-                _birthDate = v as DateTime?;
-                _dirty = true;
-              });
-            },
-            extraValidator: (v) {
-              if (v == null) return 'Выберите дату';
-              if ((v as DateTime).isAfter(DateTime.now())) {
-                return 'Дата не может быть в будущем';
+          InkWell(
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _birthDate ?? DateTime(2022, 1, 1),
+                firstDate: DateTime(2000),
+                lastDate: DateTime.now(),
+              );
+              if (picked != null) {
+                if (!mounted) return;
+                setState(() {
+                  _birthDate = picked;
+                  _dirty = true;
+                });
               }
-              return null;
             },
-          ),
-          DynamicFormField(
-            spec: const FieldSpec(
-              key: 'notes',
-              label: 'Заметки',
-              kind: FieldKind.text,
-              required: false,
-              maxLength: 300,
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: 'Дата рождения',
+                errorText: _serverErrors['birthDate'] ??
+                    (_birthDate == null ? 'Выберите дату' : null),
+              ),
+              child: Text(
+                _birthDate == null
+                    ? 'Не выбрана'
+                    : '${_birthDate!.day.toString().padLeft(2, '0')}.'
+                        '${_birthDate!.month.toString().padLeft(2, '0')}.'
+                        '${_birthDate!.year}',
+              ),
             ),
-            initialText: _notes.text,
-            onChanged: (k, v) {
-              _notes.text = v as String? ?? '';
-              _markDirty();
-            },
+          ),
+          TextFormField(
+            controller: _notes,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Заметки'),
+            validator: (v) => Validators.maxLength(v, 300),
           ),
         ],
       ),

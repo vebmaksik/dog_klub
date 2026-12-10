@@ -1,58 +1,74 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'core/api_client.dart';
 import 'core/theme.dart';
+import 'repositories/api_dog_repository.dart';
+import 'repositories/api_repositories.dart';
 import 'repositories/dog_repository.dart';
-import 'repositories/persistent_repositories.dart';
 import 'router.dart';
 import 'state/competition_list_notifier.dart';
 import 'state/dog_list_notifier.dart';
 import 'state/training_list_notifier.dart';
 
-Future<void> main() async {
+void main() {
   usePathUrlStrategy();
-  WidgetsFlutterBinding.ensureInitialized();
-  final prefs = await SharedPreferences.getInstance();
-  final storageInfo = await checkStorageVersion(prefs);
-  runApp(KennelApp(prefs: prefs, storageInfo: storageInfo));
+  runApp(const KennelApp());
 }
 
 class KennelApp extends StatelessWidget {
-  final SharedPreferences prefs;
-  final StorageInfo storageInfo;
-  const KennelApp({super.key, required this.prefs, required this.storageInfo});
+  const KennelApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final dogRepo = PersistentDogRepository(prefs);
-    final breedRepo = PersistentBreedRepository(prefs);
-    final ownerRepo = PersistentOwnerRepository(prefs);
-    final venueRepo = PersistentVenueRepository(prefs);
-    final groupRepo = PersistentGroupRepository(prefs);
-    final instructorRepo = PersistentInstructorRepository(prefs);
-    final competitionRepo = PersistentCompetitionRepository(prefs);
-
     return MultiProvider(
       providers: [
-        // Интерфейс — для DogListNotifier, который принимает DogRepository
-        Provider<DogRepository>.value(value: dogRepo),
-        // Конкретный класс — для форм и экранов, которые читают PersistentDogRepository
-        Provider<PersistentDogRepository>.value(value: dogRepo),
-        Provider<PersistentBreedRepository>.value(value: breedRepo),
-        Provider<PersistentOwnerRepository>.value(value: ownerRepo),
-        Provider<PersistentVenueRepository>.value(value: venueRepo),
-        Provider<PersistentGroupRepository>.value(value: groupRepo),
-        Provider<PersistentInstructorRepository>.value(value: instructorRepo),
-        Provider<PersistentCompetitionRepository>.value(value: competitionRepo),
+        Provider<Dio>(create: (_) => buildDio()),
+
+        // Интерфейс DogRepository — для DogListNotifier
+        ProxyProvider<Dio, DogRepository>(
+          update: (_, dio, __) => ApiDogRepository(dio),
+        ),
+
+        // Конкретный ApiDogRepository — для форм, которые читают его напрямую
+        ProxyProvider<Dio, ApiDogRepository>(
+          update: (_, dio, __) => ApiDogRepository(dio),
+        ),
+
+        ProxyProvider<Dio, ApiBreedRepository>(
+          update: (_, dio, __) => ApiBreedRepository(dio),
+        ),
+        ProxyProvider<Dio, ApiOwnerRepository>(
+          update: (_, dio, __) => ApiOwnerRepository(dio),
+        ),
+        ProxyProvider<Dio, ApiVenueRepository>(
+          update: (_, dio, __) => ApiVenueRepository(dio),
+        ),
+        ProxyProvider<Dio, ApiGroupRepository>(
+          update: (_, dio, __) => ApiGroupRepository(dio),
+        ),
+        ProxyProvider<Dio, ApiInstructorRepository>(
+          update: (_, dio, __) => ApiInstructorRepository(dio),
+        ),
+        ProxyProvider<Dio, ApiCompetitionRepository>(
+          update: (_, dio, __) => ApiCompetitionRepository(dio),
+        ),
+
         ChangeNotifierProvider(
-          create: (_) => DogListNotifier(dogRepo)..load(),
+          create: (context) =>
+              DogListNotifier(context.read<DogRepository>())..load(),
         ),
         ChangeNotifierProvider(
-          create: (_) => TrainingListNotifier(groupRepo, venueRepo)..load(),
+          create: (context) => TrainingListNotifier(
+            context.read<ApiGroupRepository>(),
+            context.read<ApiVenueRepository>(),
+          )..load(),
         ),
         ChangeNotifierProvider(
-          create: (_) => CompetitionListNotifier(competitionRepo)..load(),
+          create: (context) => CompetitionListNotifier(
+            context.read<ApiCompetitionRepository>(),
+          )..load(),
         ),
       ],
       child: MaterialApp.router(
@@ -60,19 +76,6 @@ class KennelApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark,
         routerConfig: appRouter,
-        builder: (context, child) {
-          if (storageInfo.migrated) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(storageInfo.message),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            });
-          }
-          return child ?? const SizedBox.shrink();
-        },
       ),
     );
   }
