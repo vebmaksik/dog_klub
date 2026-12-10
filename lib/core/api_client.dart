@@ -3,7 +3,16 @@ import 'package:flutter/foundation.dart';
 import 'api_exceptions.dart';
 import 'config.dart';
 
-Dio buildDio({String? Function()? tokenProvider}) {
+class TokenRefresher {
+  final Future<void> Function() refresh;
+  final Future<void> Function() onFail;
+  TokenRefresher({required this.refresh, required this.onFail});
+}
+
+Dio buildDio({
+  String? Function()? tokenProvider,
+  TokenRefresher? tokenRefresher,
+}) {
   final dio = Dio(
     BaseOptions(
       baseUrl: apiBaseUrl,
@@ -18,7 +27,7 @@ Dio buildDio({String? Function()? tokenProvider}) {
     InterceptorsWrapper(
       onRequest: (options, handler) {
         final token = tokenProvider?.call();
-        if (token != null) {
+        if (token != null && token.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $token';
         }
         return handler.next(options);
@@ -47,8 +56,27 @@ Dio buildDio({String? Function()? tokenProvider}) {
           debugPrint('[API] сбой ${error.requestOptions.uri}: ${error.type}');
         }
 
-        // Повтор только для чтения (GET), при сетевом сбое или таймауте.
-        // POST/PUT/DELETE не повторяем — иначе можно создать дубликат.
+        final status = error.response?.statusCode;
+        final path = error.requestOptions.path;
+
+        // Обновление токена при 401, кроме запросов к /auth/
+        if (status == 401 && !path.contains('/auth/') && tokenRefresher != null) {
+          try {
+            await tokenRefresher.refresh();
+            final token = tokenProvider?.call();
+            final options = error.requestOptions;
+            if (token != null) {
+              options.headers['Authorization'] = 'Bearer $token';
+            }
+            final response = await dio.fetch(options);
+            return handler.resolve(response);
+          } catch (_) {
+            await tokenRefresher.onFail();
+            return handler.reject(error);
+          }
+        }
+
+        // Повтор для GET при сетевом сбое
         final method = error.requestOptions.method.toUpperCase();
         final isRead = method == 'GET';
         final isNetwork = error.type == DioExceptionType.connectionError ||
@@ -58,7 +86,7 @@ Dio buildDio({String? Function()? tokenProvider}) {
         if (isRead && isNetwork) {
           final attempt = (error.requestOptions.extra['retry'] as int? ?? 0) + 1;
           if (attempt <= 3) {
-            final delayMs = 500 * (1 << (attempt - 1)); // 500, 1000, 2000
+            final delayMs = 500 * (1 << (attempt - 1));
             await Future<void>.delayed(Duration(milliseconds: delayMs));
             final options = error.requestOptions;
             options.extra['retry'] = attempt;

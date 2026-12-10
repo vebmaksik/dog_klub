@@ -169,7 +169,7 @@ class ApiOwnerRepository {
         id: j['id'] as int? ?? 0,
         fullName: j['fullName'] as String? ?? '',
         email: j['email'] as String? ?? '',
-        role: UserRole.owner,
+        role: UserRole.reader,
       );
 }
 

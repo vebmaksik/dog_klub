@@ -68,9 +68,9 @@ class _OwnerFormScreenState extends State<OwnerFormScreen> {
     final router = GoRouter.of(context);
     try {
       if (widget.id == null) {
-        await repo.create(User(id: 0, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.owner));
+        await repo.create(User(id: 0, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.reader));
       } else {
-        await repo.update(User(id: widget.id!, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.owner));
+        await repo.update(User(id: widget.id!, fullName: _name.text.trim(), email: _email.text.trim(), role: UserRole.reader));
       }
       if (!mounted) return;
       _dirty = false;
