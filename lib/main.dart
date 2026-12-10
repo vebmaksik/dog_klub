@@ -35,14 +35,19 @@ class KennelApp extends StatelessWidget {
 
     return MultiProvider(
       providers: [
+        // Интерфейс — для DogListNotifier, который принимает DogRepository
         Provider<DogRepository>.value(value: dogRepo),
+        // Конкретный класс — для форм и экранов, которые читают PersistentDogRepository
+        Provider<PersistentDogRepository>.value(value: dogRepo),
         Provider<PersistentBreedRepository>.value(value: breedRepo),
         Provider<PersistentOwnerRepository>.value(value: ownerRepo),
         Provider<PersistentVenueRepository>.value(value: venueRepo),
         Provider<PersistentGroupRepository>.value(value: groupRepo),
         Provider<PersistentInstructorRepository>.value(value: instructorRepo),
         Provider<PersistentCompetitionRepository>.value(value: competitionRepo),
-        ChangeNotifierProvider(create: (_) => DogListNotifier(dogRepo)..load()),
+        ChangeNotifierProvider(
+          create: (_) => DogListNotifier(dogRepo)..load(),
+        ),
         ChangeNotifierProvider(
           create: (_) => TrainingListNotifier(groupRepo, venueRepo)..load(),
         ),
