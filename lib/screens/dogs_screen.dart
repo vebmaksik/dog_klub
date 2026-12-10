@@ -154,8 +154,7 @@ class _Header extends StatelessWidget {
         if (canEdit && notifier.hasSelection)
           OutlinedButton.icon(
             onPressed: () {
-              // Логика удаления вынесена в родительский виджет, здесь заглушка
-              // В реальном коде кнопка должна вызывать _deleteSelected
+              // Заглушка, удаление вынесено в родительский виджет
             },
             icon: const Icon(Icons.delete_sweep, color: AppTheme.danger),
             label: Text('Удалить выбранные (${notifier.selected.length})',
@@ -230,12 +229,17 @@ class _FiltersState extends State<_Filters> {
           SizedBox(
             width: 220,
             child: DropdownButtonFormField<int?>(
+              isExpanded: true,
               initialValue: q.breedId,
               decoration: const InputDecoration(labelText: 'Порода'),
               items: [
-                const DropdownMenuItem(value: null, child: Text('Все породы')),
+                const DropdownMenuItem(
+                    value: null,
+                    child: Text('Все породы', overflow: TextOverflow.ellipsis)),
                 for (final b in seedBreeds)
-                  DropdownMenuItem(value: b.id, child: Text(b.name)),
+                  DropdownMenuItem(
+                      value: b.id,
+                      child: Text(b.name, overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => widget.onQueryChanged(q.copyWith(breedId: v)),
             ),
@@ -243,11 +247,17 @@ class _FiltersState extends State<_Filters> {
           SizedBox(
             width: 200,
             child: DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: q.sortField,
               decoration: const InputDecoration(labelText: 'Сортировка'),
               items: const [
-                DropdownMenuItem(value: 'name', child: Text('По кличке')),
-                DropdownMenuItem(value: 'age', child: Text('По возрасту')),
+                DropdownMenuItem(
+                    value: 'name',
+                    child: Text('По кличке', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(
+                    value: 'age',
+                    child: Text('По возрасту',
+                        overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) =>
                   widget.onQueryChanged(q.copyWith(sortField: v ?? 'name')),

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kennel_club/core/api_exceptions.dart';
+import 'package:kennel_club/core/auth_api.dart';
 import 'package:kennel_club/core/theme.dart';
 import 'package:kennel_club/models/dog.dart';
 import 'package:kennel_club/models/page_result.dart';
@@ -13,20 +15,18 @@ import 'package:kennel_club/screens/dogs_screen.dart';
 import 'package:kennel_club/state/auth_notifier.dart';
 import 'package:kennel_club/state/dog_list_notifier.dart';
 
+// ── Фейковый репозиторий собак ──
 class FakeDogRepository implements DogRepository {
   final PageResult<Dog> result;
   final Exception? error;
-  final Duration delay;
 
   FakeDogRepository({
     this.result = const PageResult(items: [], page: 1, size: 10, total: 0),
     this.error,
-    this.delay = Duration.zero,
   });
 
   @override
   Future<PageResult<Dog>> find(DogQuery q, {dynamic cancelToken}) async {
-    if (delay > Duration.zero) await Future.delayed(delay);
     if (error != null) throw error!;
     return result;
   }
@@ -43,15 +43,43 @@ class FakeDogRepository implements DogRepository {
   Future<void> restore(int id) async {}
 }
 
+// ── Фейковый AuthNotifier для тестов ──
+class FakeAuthNotifier extends AuthNotifier {
+  final UserRole role;
+
+  FakeAuthNotifier(this.role) : super(_prefsInstance!, _DummyAuthApi());
+
+  @override
+  User? get user => User(
+        id: 1,
+        fullName: 'Тестовый Пользователь',
+        email: 'test@test.ru',
+        role: role,
+      );
+
+  @override
+  bool get isAuthenticated => true;
+
+  @override
+  bool has(UserRole r) => role.level >= r.level;
+}
+
+SharedPreferences? _prefsInstance;
+
+class _DummyAuthApi implements AuthApi {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 Widget buildTestApp({
   required Widget child,
   required DogRepository repo,
   UserRole role = UserRole.admin,
 }) {
-  final fakeAuth = _FakeAuth(role);
+  final fakeAuth = FakeAuthNotifier(role);
   final router = GoRouter(
     initialLocation: '/',
-    routes: [GoRoute(path: '/', builder: (_, __) => child)],
+    routes: [GoRoute(path: '/', builder: (_, __) => Scaffold(body: child))],
   );
   return MultiProvider(
     providers: [
@@ -64,43 +92,33 @@ Widget buildTestApp({
   );
 }
 
-class _FakeAuth extends AuthNotifier {
-  final UserRole role;
-  _FakeAuth(this.role)
-      : super(_FakePrefs(), _FakeAuthApi());
-
-  @override
-  User? get user => User(
-        id: 1,
-        fullName: 'Тест',
-        email: 't@t.ru',
-        role: role,
-      );
-
-  @override
-  bool get isAuthenticated => true;
-
-  @override
-  bool has(UserRole r) => role.level >= r.level;
-}
-
-class _FakePrefs implements dynamic {
-  @override
-  dynamic noSuchMethod(Invocation i) => null;
-}
-
-class _FakeAuthApi implements dynamic {
-  @override
-  dynamic noSuchMethod(Invocation i) => null;
-}
-
 void main() {
+  setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
+    _prefsInstance = await SharedPreferences.getInstance();
+  });
+
+  // Устанавливаем размер окна для тестов, чтобы фильтры помещались
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    // Изменяем размер окна по умолчанию на 1200x800
+    final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
+    view.physicalSize = const Size(1200, 800);
+    view.devicePixelRatio = 1.0;
+  });
+
+  tearDown(() {
+    final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
+    view.resetPhysicalSize();
+    view.resetDevicePixelRatio();
+  });
+
   testWidgets('Показывает индикатор загрузки', (tester) async {
-    final repo = FakeDogRepository(delay: const Duration(seconds: 1));
+    final repo = FakeDogRepository();
     await tester.pumpWidget(
       buildTestApp(child: const DogsScreen(initialQuery: DogQuery()), repo: repo),
     );
-    await tester.pump();
+    // Первый кадр — загрузка
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
