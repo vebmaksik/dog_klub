@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
+import '../data/seed_data.dart';
 import '../state/training_list_notifier.dart';
 
 class TrainingScreen extends StatelessWidget {
@@ -14,23 +15,45 @@ class TrainingScreen extends StatelessWidget {
         child: CircularProgressIndicator(color: AppTheme.accent),
       );
     }
+
+    final venueById = {for (final v in n.venues) v.id: v.name};
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Группы и занятия',
-            style: Theme.of(context).textTheme.headlineSmall,
+          Row(
+            children: [
+              Text(
+                'Группы и занятия',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const Spacer(),
+              DropdownButton<int?>(
+                value: n.selectedVenueId,
+                hint: const Text('Все площадки'),
+                dropdownColor: AppTheme.surfaceAlt,
+                items: [
+                  const DropdownMenuItem(
+                    value: null,
+                    child: Text('Все площадки'),
+                  ),
+                  for (final v in n.venues)
+                    DropdownMenuItem(value: v.id, child: Text(v.name)),
+                ],
+                onChanged: (id) => n.selectVenue(id),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Wrap(
-            spacing: 12,
-            runSpacing: 12,
+            spacing: 16,
+            runSpacing: 16,
             children: [
               for (final g in n.groups)
                 SizedBox(
-                  width: 300,
+                  width: 320,
                   child: GlassCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -41,6 +64,10 @@ class TrainingScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
+                          'Площадка: ${venueById[g.venueId] ?? '—'}',
+                          style: const TextStyle(color: AppTheme.textMuted),
+                        ),
+                        Text(
                           'Уровень: ${g.level}',
                           style: const TextStyle(color: AppTheme.textMuted),
                         ),
@@ -49,64 +76,50 @@ class TrainingScreen extends StatelessWidget {
                           style: const TextStyle(color: AppTheme.textMuted),
                         ),
                         const SizedBox(height: 8),
-                        OutlinedButton(
-                          onPressed: () => n.selectGroup(
-                            n.selectedGroupId == g.id ? null : g.id,
-                          ),
-                          child: Text(
-                            n.selectedGroupId == g.id
-                                ? 'Показать все занятия'
-                                : 'Занятия группы',
-                          ),
+                        Text(
+                          'Занятия',
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
+                        const SizedBox(height: 4),
+                        for (final l in seedLessons.where(
+                          (l) => l.groupId == g.id,
+                        ))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.event,
+                                  size: 16,
+                                  color: AppTheme.accent,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${l.topic} — '
+                                    '${l.scheduledAt.day.toString().padLeft(2, '0')}.'
+                                    '${l.scheduledAt.month.toString().padLeft(2, '0')}.'
+                                    '${l.scheduledAt.year} '
+                                    '${l.scheduledAt.hour.toString().padLeft(2, '0')}:00',
+                                    style: const TextStyle(
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (seedLessons.where((l) => l.groupId == g.id).isEmpty)
+                          const Text(
+                            'Занятий пока нет',
+                            style: TextStyle(color: AppTheme.textMuted),
+                          ),
                       ],
                     ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 24),
-          Text('Занятия', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          if (n.lessons.isEmpty)
-            const Text(
-              'Нет занятий по выбранному фильтру',
-              style: TextStyle(color: AppTheme.textMuted),
-            )
-          else
-            Column(
-              children: [
-                for (final l in n.lessons)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: GlassCard(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.event, color: AppTheme.accent),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              '${l.topic} — '
-                              '${l.scheduledAt.day.toString().padLeft(2, '0')}.'
-                              '${l.scheduledAt.month.toString().padLeft(2, '0')}.'
-                              '${l.scheduledAt.year} '
-                              '${l.scheduledAt.hour.toString().padLeft(2, '0')}:00',
-                              style: const TextStyle(
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${l.durationMinutes} мин',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
         ],
       ),
     );

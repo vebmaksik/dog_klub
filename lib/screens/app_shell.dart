@@ -11,7 +11,11 @@ class AppShell extends StatelessWidget {
   static const _destinations = [
     (path: '/', icon: Icons.dashboard_outlined, label: 'Обзор'),
     (path: '/dogs', icon: Icons.pets, label: 'Собаки'),
-    (path: '/training', icon: Icons.school, label: 'Занятия'),
+    (path: '/breeds', icon: Icons.category, label: 'Породы'),
+    (path: '/owners', icon: Icons.people, label: 'Владельцы'),
+    (path: '/instructors', icon: Icons.badge, label: 'Инструкторы'),
+    (path: '/venues', icon: Icons.place, label: 'Площадки'),
+    (path: '/groups', icon: Icons.school, label: 'Группы'),
     (path: '/competitions', icon: Icons.emoji_events, label: 'Соревнования'),
   ];
 

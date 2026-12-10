@@ -51,6 +51,34 @@ class _DogsScreenState extends State<DogsScreen> {
     context.go(uri.toString());
   }
 
+  Future<void> _deleteSelected() async {
+    final notifier = context.read<DogListNotifier>();
+    final ids = notifier.selected.toList();
+    if (ids.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить выбранные?'),
+        content: Text('Будет удалено собак: ${ids.length}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    for (final id in ids) {
+      await notifier.deleteDog(id);
+    }
+    notifier.clearSelection();
+  }
+
   @override
   Widget build(BuildContext context) {
     final notifier = context.watch<DogListNotifier>();
@@ -60,7 +88,27 @@ class _DogsScreenState extends State<DogsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Header(notifier: notifier),
+          Row(
+            children: [
+              Text('Собаки', style: Theme.of(context).textTheme.headlineSmall),
+              const Spacer(),
+              if (notifier.hasSelection)
+                OutlinedButton.icon(
+                  onPressed: _deleteSelected,
+                  icon: const Icon(Icons.delete_sweep, color: AppTheme.danger),
+                  label: Text(
+                    'Удалить выбранные (${notifier.selected.length})',
+                    style: const TextStyle(color: AppTheme.danger),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () => context.go('/dogs/new'),
+                icon: const Icon(Icons.add),
+                label: const Text('Добавить'),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
           _Filters(notifier: notifier, onQueryChanged: _pushQuery),
           const SizedBox(height: 16),
@@ -95,26 +143,6 @@ class _DogsScreenState extends State<DogsScreen> {
           _Pager(notifier: notifier, onQueryChanged: _pushQuery),
         ],
       ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  final DogListNotifier notifier;
-  const _Header({required this.notifier});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Text('Собаки', style: Theme.of(context).textTheme.headlineSmall),
-        const Spacer(),
-        FilledButton.icon(
-          onPressed: () => context.go('/dogs/new'),
-          icon: const Icon(Icons.add),
-          label: const Text('Добавить'),
-        ),
-      ],
     );
   }
 }
@@ -219,6 +247,10 @@ class _DogTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final breedById = {for (final b in seedBreeds) b.id: b.name};
+    final allSelected = notifier.result.items.every(
+      (d) => notifier.selected.contains(d.id),
+    );
+
     return GlassCard(
       padding: EdgeInsets.zero,
       child: LayoutBuilder(
@@ -231,17 +263,43 @@ class _DogTable extends StatelessWidget {
                 constraints: BoxConstraints(minWidth: constraints.maxWidth),
                 child: DataTable(
                   columnSpacing: 24,
-                  columns: const [
-                    DataColumn(label: Text('Кличка')),
-                    DataColumn(label: Text('Порода')),
-                    DataColumn(label: Text('Возраст, мес.'), numeric: true),
-                    DataColumn(label: Text('Заметки')),
-                    DataColumn(label: Text('Действия')),
+                  columns: [
+                    DataColumn(
+                      label: Checkbox(
+                        value: allSelected,
+                        onChanged: (v) {
+                          if (v == true) {
+                            for (final d in notifier.result.items) {
+                              if (!notifier.selected.contains(d.id)) {
+                                notifier.toggleSelection(d.id);
+                              }
+                            }
+                          } else {
+                            notifier.clearSelection();
+                          }
+                        },
+                      ),
+                    ),
+                    const DataColumn(label: Text('Кличка')),
+                    const DataColumn(label: Text('Порода')),
+                    const DataColumn(
+                      label: Text('Возраст, мес.'),
+                      numeric: true,
+                    ),
+                    const DataColumn(label: Text('Заметки')),
+                    const DataColumn(label: Text('Действия')),
                   ],
                   rows: [
                     for (final d in notifier.result.items)
                       DataRow(
+                        selected: notifier.selected.contains(d.id),
                         cells: [
+                          DataCell(
+                            Checkbox(
+                              value: notifier.selected.contains(d.id),
+                              onChanged: (_) => notifier.toggleSelection(d.id),
+                            ),
+                          ),
                           DataCell(
                             Text(
                               d.name,
@@ -326,6 +384,10 @@ class _DogCards extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    Checkbox(
+                      value: notifier.selected.contains(d.id),
+                      onChanged: (_) => notifier.toggleSelection(d.id),
+                    ),
                     Expanded(
                       child: Text(
                         d.name,

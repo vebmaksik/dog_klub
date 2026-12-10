@@ -1,38 +1,36 @@
 import 'package:flutter/foundation.dart';
-import '../models/lesson.dart';
 import '../models/training_group.dart';
 import '../models/venue.dart';
-import '../repositories/training_repository.dart';
+import '../repositories/persistent_repositories.dart';
 
 class TrainingListNotifier extends ChangeNotifier {
-  final TrainingRepository _repository;
-  TrainingListNotifier(this._repository);
+  final PersistentGroupRepository _groups;
+  final PersistentVenueRepository _venues;
+  TrainingListNotifier(this._groups, this._venues);
 
-  List<TrainingGroup> _groups = [];
-  List<Lesson> _lessons = [];
-  List<Venue> _venues = [];
-  int? _selectedGroupId;
+  List<TrainingGroup> _allGroups = [];
+  List<Venue> _venuesList = [];
+  int? _selectedVenueId;
   bool _loading = true;
 
-  List<TrainingGroup> get groups => _groups;
-  List<Lesson> get lessons => _lessons;
-  List<Venue> get venues => _venues;
-  int? get selectedGroupId => _selectedGroupId;
+  List<TrainingGroup> get groups => _selectedVenueId == null
+      ? _allGroups
+      : _allGroups.where((g) => g.venueId == _selectedVenueId).toList();
+  List<Venue> get venues => _venuesList;
+  int? get selectedVenueId => _selectedVenueId;
   bool get loading => _loading;
 
   Future<void> load() async {
     _loading = true;
     notifyListeners();
-    _groups = await _repository.groups();
-    _venues = await _repository.venues();
-    _lessons = await _repository.lessons(groupId: _selectedGroupId);
+    _allGroups = await _groups.all();
+    _venuesList = await _venues.all();
     _loading = false;
     notifyListeners();
   }
 
-  Future<void> selectGroup(int? id) async {
-    _selectedGroupId = id;
-    _lessons = await _repository.lessons(groupId: id);
+  void selectVenue(int? id) {
+    _selectedVenueId = id;
     notifyListeners();
   }
 }

@@ -14,7 +14,7 @@ class DashboardScreen extends StatelessWidget {
 
     final cards = [
       ('Групп обучения', '${training.groups.length}', Icons.school),
-      ('Соревнований', '${comps.result.total}', Icons.emoji_events),
+      ('Соревнований', '${comps.result.length}', Icons.emoji_events),
     ];
 
     return SingleChildScrollView(

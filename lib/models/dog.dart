@@ -43,4 +43,28 @@ class Dog {
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'breedId': breedId,
+    'birthDate': birthDate.toIso8601String(),
+    'ownerId': ownerId,
+    'notes': notes,
+    'deletedAt': deletedAt?.toIso8601String(),
+  };
+
+  factory Dog.fromJson(Map<String, dynamic> json) => Dog(
+    id: json['id'] as int? ?? 0,
+    name: json['name'] as String? ?? '',
+    breedId: json['breedId'] as int? ?? 0,
+    birthDate:
+        DateTime.tryParse(json['birthDate'] as String? ?? '') ??
+        DateTime(2020, 1, 1),
+    ownerId: json['ownerId'] as int? ?? 0,
+    notes: json['notes'] as String?,
+    deletedAt: json['deletedAt'] == null
+        ? null
+        : DateTime.tryParse(json['deletedAt'] as String),
+  );
 }

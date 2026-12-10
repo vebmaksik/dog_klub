@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
 import '../data/seed_data.dart';
@@ -19,9 +20,19 @@ class CompetitionsScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Соревнования',
-            style: Theme.of(context).textTheme.headlineSmall,
+          Row(
+            children: [
+              Text(
+                'Соревнования',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const Spacer(),
+              FilledButton.icon(
+                onPressed: () => context.go('/competitions/new'),
+                icon: const Icon(Icons.add),
+                label: const Text('Добавить'),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           if (n.loading)
@@ -33,7 +44,7 @@ class CompetitionsScreen extends StatelessWidget {
               spacing: 16,
               runSpacing: 16,
               children: [
-                for (final c in n.result.items)
+                for (final c in n.result)
                   SizedBox(
                     width: 340,
                     child: GlassCard(
@@ -60,11 +71,28 @@ class CompetitionsScreen extends StatelessWidget {
                             style: const TextStyle(color: AppTheme.textMuted),
                           ),
                           const SizedBox(height: 8),
-                          OutlinedButton(
-                            onPressed: () => n.toggleEntries(c.id),
-                            child: Text(
-                              n.isExpanded(c.id) ? 'Скрыть заявки' : 'Заявки',
-                            ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () =>
+                                    context.go('/competitions/${c.id}/edit'),
+                                icon: const Icon(
+                                  Icons.edit,
+                                  size: 18,
+                                  color: AppTheme.accentSoft,
+                                ),
+                                label: const Text('Изменить'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => n.toggleEntries(c.id),
+                                child: Text(
+                                  n.isExpanded(c.id)
+                                      ? 'Скрыть участников'
+                                      : 'Участники',
+                                ),
+                              ),
+                            ],
                           ),
                           if (n.isExpanded(c.id) &&
                               n.entries[c.id] != null) ...[

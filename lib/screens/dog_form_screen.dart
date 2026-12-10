@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../core/form_fields.dart';
 import '../core/theme.dart';
-import '../data/seed_data.dart';
 import '../models/dog.dart';
-import '../models/user.dart';
-import '../repositories/dog_repository.dart';
+import '../repositories/persistent_repositories.dart';
 import '../state/dog_list_notifier.dart';
 
 class DogFormScreen extends StatefulWidget {
@@ -20,34 +19,72 @@ class _DogFormScreenState extends State<DogFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _notes = TextEditingController();
-  int _breedId = seedBreeds.first.id;
-  int _ownerId = seedUsers.first.id;
-  DateTime _birthDate = DateTime(2022, 1, 1);
-  bool _loading = false;
+  int? _breedId;
+  int? _ownerId;
+  DateTime? _birthDate;
+  bool _loading = true;
   bool _saving = false;
+  bool _dirty = false;
+
+  List<DropdownOption> _allBreeds = [];
+  List<DropdownOption> _filteredOwners = [];
+  List<DropdownOption> _allOwners = [];
 
   @override
   void initState() {
     super.initState();
-    if (widget.dogId != null) _loadExisting();
+    _bootstrap();
+    _name.addListener(_markDirty);
+    _notes.addListener(_markDirty);
   }
 
-  Future<void> _loadExisting() async {
-    setState(() => _loading = true);
-    final repo = context.read<DogRepository>();
-    final dog = await repo.findById(widget.dogId!);
-    if (dog != null && mounted) {
-      setState(() {
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
+  Future<void> _bootstrap() async {
+    final breedRepo = context.read<PersistentBreedRepository>();
+    final ownerRepo = context.read<PersistentOwnerRepository>();
+    final dogRepo = context.read<PersistentDogRepository>();
+
+    final breeds = await breedRepo.all();
+    final owners = await ownerRepo.all();
+    _allBreeds = [for (final b in breeds) DropdownOption(b.id, b.name)];
+    _allOwners = [for (final u in owners) DropdownOption(u.id, u.fullName)];
+
+    if (widget.dogId != null) {
+      final dog = await dogRepo.findById(widget.dogId!);
+      if (dog != null) {
         _name.text = dog.name;
         _notes.text = dog.notes ?? '';
         _breedId = dog.breedId;
         _ownerId = dog.ownerId;
         _birthDate = dog.birthDate;
-        _loading = false;
-      });
-    } else if (mounted) {
-      setState(() => _loading = false);
+        await _applyCascade(dog.breedId);
+      }
+    } else {
+      _filteredOwners = [..._allOwners];
     }
+    if (!mounted) return;
+    setState(() => _loading = false);
+  }
+
+  Future<void> _applyCascade(int breedId) async {
+    final dogRepo = context.read<PersistentDogRepository>();
+    final allowed = await dogRepo.ownersWithBreed(breedId);
+    if (!mounted) return;
+    setState(() {
+      if (allowed.isEmpty) {
+        _filteredOwners = [..._allOwners];
+      } else {
+        _filteredOwners = _allOwners
+            .where((o) => allowed.contains(o.value))
+            .toList();
+        if (!_filteredOwners.any((o) => o.value == _ownerId)) {
+          _ownerId = _filteredOwners.first.value;
+        }
+      }
+    });
   }
 
   @override
@@ -60,19 +97,19 @@ class _DogFormScreenState extends State<DogFormScreen> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-
-    final repo = context.read<DogRepository>();
-    final listNotifier = context.read<DogListNotifier>();
-
+    final repo = context.read<PersistentDogRepository>();
+    final notifier = context.read<DogListNotifier>();
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.of(context);
     try {
       if (widget.dogId == null) {
         await repo.create(
           Dog(
             id: 0,
             name: _name.text.trim(),
-            breedId: _breedId,
-            birthDate: _birthDate,
-            ownerId: _ownerId,
+            breedId: _breedId!,
+            birthDate: _birthDate!,
+            ownerId: _ownerId!,
             notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
           ),
         );
@@ -90,11 +127,10 @@ class _DogFormScreenState extends State<DogFormScreen> {
           );
         }
       }
-
-      await listNotifier.refresh();
+      await notifier.refresh();
       if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
+      _dirty = false;
+      messenger.showSnackBar(
         SnackBar(
           content: Text(
             widget.dogId == null ? 'Собака добавлена' : 'Изменения сохранены',
@@ -103,14 +139,34 @@ class _DogFormScreenState extends State<DogFormScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-      context.go('/dogs');
+      router.go('/dogs');
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Ошибка сохранения: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Ошибка сохранения: $e')));
     }
+  }
+
+  Future<bool> _confirmLeave() async {
+    if (!_dirty) return true;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Несохранённые изменения'),
+        content: const Text('Уйти без сохранения?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Остаться'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Уйти'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   @override
@@ -120,147 +176,107 @@ class _DogFormScreenState extends State<DogFormScreen> {
         child: CircularProgressIndicator(color: AppTheme.accent),
       );
     }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: GlassCard(
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    widget.dogId == null ? 'Новая собака' : 'Редактирование',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 16),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final twoCols = constraints.maxWidth >= 600;
-                      final half = (constraints.maxWidth - 12) / 2;
-
-                      final nameField = TextFormField(
-                        controller: _name,
-                        decoration: const InputDecoration(labelText: 'Кличка'),
-                        validator: (v) => (v == null || v.trim().isEmpty)
-                            ? 'Введите кличку'
-                            : null,
-                      );
-                      final breedField = DropdownButtonFormField<int>(
-                        initialValue: _breedId,
-                        decoration: const InputDecoration(labelText: 'Порода'),
-                        items: [
-                          for (final b in seedBreeds)
-                            DropdownMenuItem(value: b.id, child: Text(b.name)),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _breedId = v ?? _breedId),
-                      );
-                      final ownerField = DropdownButtonFormField<int>(
-                        initialValue: _ownerId,
-                        decoration: const InputDecoration(
-                          labelText: 'Владелец',
-                        ),
-                        items: [
-                          for (final u in seedUsers.where(
-                            (u) => u.role == UserRole.owner,
-                          ))
-                            DropdownMenuItem(
-                              value: u.id,
-                              child: Text(u.fullName),
-                            ),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _ownerId = v ?? _ownerId),
-                      );
-                      final birthField = InkWell(
-                        onTap: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: _birthDate,
-                            firstDate: DateTime(2000),
-                            lastDate: DateTime.now(),
-                          );
-                          if (picked != null) {
-                            setState(() => _birthDate = picked);
-                          }
-                        },
-                        child: InputDecorator(
-                          decoration: const InputDecoration(
-                            labelText: 'Дата рождения',
-                          ),
-                          child: Text(
-                            '${_birthDate.day.toString().padLeft(2, '0')}.'
-                            '${_birthDate.month.toString().padLeft(2, '0')}.'
-                            '${_birthDate.year}',
-                          ),
-                        ),
-                      );
-
-                      if (!twoCols) {
-                        return Column(
-                          children: [
-                            nameField,
-                            const SizedBox(height: 12),
-                            breedField,
-                            const SizedBox(height: 12),
-                            ownerField,
-                            const SizedBox(height: 12),
-                            birthField,
-                          ],
-                        );
-                      }
-
-                      return Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: [
-                          SizedBox(width: half, child: nameField),
-                          SizedBox(width: half, child: breedField),
-                          SizedBox(width: half, child: ownerField),
-                          SizedBox(width: half, child: birthField),
-                        ],
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _notes,
-                    maxLines: 3,
-                    decoration: const InputDecoration(labelText: 'Заметки'),
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      OutlinedButton(
-                        onPressed: _saving ? null : () => context.go('/dogs'),
-                        child: const Text('Отмена'),
-                      ),
-                      const Spacer(),
-                      FilledButton(
-                        onPressed: _saving ? null : _save,
-                        child: _saving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: AppTheme.bg,
-                                ),
-                              )
-                            : const Text('Сохранить'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final router = GoRouter.of(context);
+        final ok = await _confirmLeave();
+        if (!mounted) return;
+        if (ok) router.go('/dogs');
+      },
+      child: EntityFormScaffold(
+        title: widget.dogId == null ? 'Новая собака' : 'Редактирование',
+        formKey: _formKey,
+        saving: _saving,
+        onSave: _save,
+        onCancel: () async {
+          final router = GoRouter.of(context);
+          final ok = await _confirmLeave();
+          if (!mounted) return;
+          if (ok) router.go('/dogs');
+        },
+        fields: [
+          DynamicFormField(
+            spec: const FieldSpec(
+              key: 'name',
+              label: 'Кличка',
+              kind: FieldKind.text,
+              maxLength: 40,
             ),
+            initialText: _name.text,
+            onChanged: (k, v) {
+              _name.text = v as String? ?? '';
+              _markDirty();
+            },
           ),
-        ),
+          DynamicFormField(
+            spec: FieldSpec(
+              key: 'breedId',
+              label: 'Порода',
+              kind: FieldKind.dropdown,
+              options: _allBreeds,
+            ),
+            initialDropdown: _breedId,
+            onChanged: (k, v) async {
+              setState(() {
+                _breedId = v as int?;
+                _dirty = true;
+              });
+              if (_breedId != null) await _applyCascade(_breedId!);
+            },
+          ),
+          DynamicFormField(
+            spec: FieldSpec(
+              key: 'ownerId',
+              label: 'Владелец',
+              kind: FieldKind.dropdown,
+              options: _filteredOwners,
+            ),
+            initialDropdown: _ownerId,
+            onChanged: (k, v) {
+              setState(() {
+                _ownerId = v as int?;
+                _dirty = true;
+              });
+            },
+          ),
+          DynamicFormField(
+            spec: const FieldSpec(
+              key: 'birthDate',
+              label: 'Дата рождения',
+              kind: FieldKind.date,
+            ),
+            initialDate: _birthDate,
+            onChanged: (k, v) {
+              setState(() {
+                _birthDate = v as DateTime?;
+                _dirty = true;
+              });
+            },
+            extraValidator: (v) {
+              if (v == null) return 'Выберите дату';
+              if ((v as DateTime).isAfter(DateTime.now())) {
+                return 'Дата не может быть в будущем';
+              }
+              return null;
+            },
+          ),
+          DynamicFormField(
+            spec: const FieldSpec(
+              key: 'notes',
+              label: 'Заметки',
+              kind: FieldKind.text,
+              required: false,
+              maxLength: 300,
+            ),
+            initialText: _notes.text,
+            onChanged: (k, v) {
+              _notes.text = v as String? ?? '';
+              _markDirty();
+            },
+          ),
+        ],
       ),
     );
   }

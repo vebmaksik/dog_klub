@@ -1,22 +1,18 @@
 import 'package:flutter/foundation.dart';
 import '../models/competition.dart';
 import '../models/competition_entry.dart';
-import '../models/page_result.dart';
-import '../models/queries.dart';
-import '../repositories/competition_repository.dart';
+import '../repositories/persistent_repositories.dart';
 
 class CompetitionListNotifier extends ChangeNotifier {
-  final CompetitionRepository _repository;
+  final PersistentCompetitionRepository _repository;
   CompetitionListNotifier(this._repository);
 
-  CompetitionQuery _query = const CompetitionQuery();
-  PageResult<Competition> _result = PageResult.empty();
+  List<Competition> _items = [];
   final Map<int, List<CompetitionEntry>> _entries = {};
   final Set<int> _expanded = {};
   bool _loading = false;
 
-  CompetitionQuery get query => _query;
-  PageResult<Competition> get result => _result;
+  List<Competition> get result => _items;
   Map<int, List<CompetitionEntry>> get entries => _entries;
   bool get loading => _loading;
 
@@ -25,14 +21,9 @@ class CompetitionListNotifier extends ChangeNotifier {
   Future<void> load() async {
     _loading = true;
     notifyListeners();
-    _result = await _repository.find(_query);
+    _items = await _repository.all();
     _loading = false;
     notifyListeners();
-  }
-
-  Future<void> applyQuery(CompetitionQuery next) async {
-    _query = next;
-    await load();
   }
 
   Future<void> toggleEntries(int competitionId) async {
@@ -41,10 +32,10 @@ class CompetitionListNotifier extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (!_entries.containsKey(competitionId)) {
-      _entries[competitionId] = await _repository.entries(competitionId);
-    }
+    _entries[competitionId] = await _repository.entries(competitionId);
     _expanded.add(competitionId);
     notifyListeners();
   }
+
+  Future<void> refresh() => load();
 }
