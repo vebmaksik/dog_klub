@@ -5,7 +5,6 @@ import '../core/form_fields.dart';
 import '../core/theme.dart';
 import '../data/seed_data.dart';
 import '../models/instructor.dart';
-import '../models/user.dart';
 import '../repositories/persistent_repositories.dart';
 
 class InstructorFormScreen extends StatefulWidget {
@@ -23,7 +22,7 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
   bool _saving = false;
   bool _dirty = false;
 
-  List<User> _availableUsers = [];
+  List<DropdownOption> _userOptions = [];
 
   static const _specs = [
     FieldSpec(
@@ -48,32 +47,47 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
   }
 
   Future<void> _bootstrap() async {
-    // Один-к-одному: берём всех инструкторов и исключаем уже занятых пользователей
-    final instructorRepo = context.read<PersistentInstructorRepository>();
-    final existing = await instructorRepo.all();
-    final takenUserIds = existing
-        .where((i) => i.id != widget.id)
-        .map((i) => i.userId)
-        .toSet();
-    _availableUsers = seedUsers
-        .where(
-          (u) =>
-              (u.role == UserRole.instructor) && !takenUserIds.contains(u.id),
-        )
-        .toList();
+    try {
+      final instructorRepo = context.read<PersistentInstructorRepository>();
+      final existing = await instructorRepo.all();
 
-    if (widget.id != null) {
-      final inst = await instructorRepo.byId(widget.id!);
-      if (inst != null) {
-        _values['specialization'] = inst.specialization;
-        _values['experienceYears'] = '${inst.experienceYears}';
-        _values['userId'] = inst.userId;
+      // Все пользователи, которые ещё не привязаны к инструктору,
+      // кроме текущего (при редактировании).
+      final takenUserIds = existing
+          .where((i) => i.id != widget.id)
+          .map((i) => i.userId)
+          .toSet();
+
+      // Не ограничиваемся ролью instructor: в seed может не быть
+      // достаточного числа свободных пользователей с этой ролью.
+      // Разрешаем любого, кто ещё не привязан.
+      final available = seedUsers
+          .where((u) => !takenUserIds.contains(u.id))
+          .toList();
+
+      _userOptions = [
+        for (final u in available) DropdownOption(u.id, u.fullName),
+      ];
+
+      if (widget.id != null) {
+        final inst = await instructorRepo.byId(widget.id!);
+        if (inst != null) {
+          _values['specialization'] = inst.specialization;
+          _values['experienceYears'] = '${inst.experienceYears}';
+          _values['userId'] = inst.userId;
+        }
+      } else if (_userOptions.isNotEmpty) {
+        _values['userId'] = _userOptions.first.value;
       }
-    } else if (_availableUsers.isNotEmpty) {
-      _values['userId'] = _availableUsers.first.id;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось загрузить форму: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-    if (!mounted) return;
-    setState(() => _loading = false);
   }
 
   Future<void> _save() async {
@@ -81,7 +95,8 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
     final userId = _values['userId'] as int?;
     if (userId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Нет доступного пользователя для связи')),
+        const SnackBar(
+            content: Text('Нет доступного пользователя для связи')),
       );
       return;
     }
@@ -90,28 +105,23 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
     final router = GoRouter.of(context);
     try {
       if (widget.id == null) {
-        await repo.create(
-          Instructor(
-            id: 0,
-            userId: userId,
-            specialization: (_values['specialization'] as String? ?? '').trim(),
-            experienceYears:
-                int.tryParse(_values['experienceYears'] as String? ?? '0') ?? 0,
-          ),
-        );
+        await repo.create(Instructor(
+          id: 0,
+          userId: userId,
+          specialization: (_values['specialization'] as String? ?? '').trim(),
+          experienceYears:
+              int.tryParse(_values['experienceYears'] as String? ?? '0') ?? 0,
+        ));
       } else {
         final existing = await repo.byId(widget.id!);
         if (existing != null) {
-          await repo.update(
-            existing.copyWith(
-              userId: userId,
-              specialization: (_values['specialization'] as String? ?? '')
-                  .trim(),
-              experienceYears:
-                  int.tryParse(_values['experienceYears'] as String? ?? '0') ??
-                  0,
-            ),
-          );
+          await repo.update(existing.copyWith(
+            userId: userId,
+            specialization:
+                (_values['specialization'] as String? ?? '').trim(),
+            experienceYears:
+                int.tryParse(_values['experienceYears'] as String? ?? '0') ?? 0,
+          ));
         }
       }
       if (!mounted) return;
@@ -148,9 +158,35 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(
-        child: CircularProgressIndicator(color: AppTheme.accent),
+          child: CircularProgressIndicator(color: AppTheme.accent));
+    }
+
+    if (_userOptions.isEmpty && widget.id == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.info_outline,
+                  size: 48, color: AppTheme.accent),
+              const SizedBox(height: 16),
+              const Text(
+                'Нет свободных пользователей для привязки к инструктору.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => context.pop(),
+                child: const Text('Назад'),
+              ),
+            ],
+          ),
+        ),
       );
     }
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -172,12 +208,12 @@ class _InstructorFormScreenState extends State<InstructorFormScreen> {
           if (ok) router.pop();
         },
         fields: [
-          // Один-к-одному: пользователь выбирается из свободных
           DynamicFormField(
-            spec: const FieldSpec(
+            spec: FieldSpec(
               key: 'userId',
               label: 'Пользователь',
               kind: FieldKind.dropdown,
+              options: _userOptions, // <-- передаём опции в спецификацию
             ),
             initialDropdown: _values['userId'] as int?,
             onChanged: (k, v) {
