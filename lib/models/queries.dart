@@ -2,8 +2,8 @@ const _unset = Object();
 
 class DogQuery {
   final String search;
-  final int? breedId;
-  final int? ownerId;
+  final String? breedId;
+  final String? ownerId;
   final bool includeDeleted;
   final String sortField;
   final bool sortAscending;
@@ -33,8 +33,8 @@ class DogQuery {
   }) {
     return DogQuery(
       search: search ?? this.search,
-      breedId: breedId == _unset ? this.breedId : breedId as int?,
-      ownerId: ownerId == _unset ? this.ownerId : ownerId as int?,
+      breedId: breedId == _unset ? this.breedId : breedId as String?,
+      ownerId: ownerId == _unset ? this.ownerId : ownerId as String?,
       includeDeleted: includeDeleted ?? this.includeDeleted,
       sortField: sortField ?? this.sortField,
       sortAscending: sortAscending ?? this.sortAscending,
@@ -46,8 +46,8 @@ class DogQuery {
   Map<String, String> toQueryParameters() {
     final map = <String, String>{};
     if (search.isNotEmpty) map['search'] = search;
-    if (breedId != null) map['breedId'] = '$breedId';
-    if (ownerId != null) map['ownerId'] = '$ownerId';
+    if (breedId != null) map['breedId'] = breedId!;
+    if (ownerId != null) map['ownerId'] = ownerId!;
     if (includeDeleted) map['includeDeleted'] = 'true';
     if (sortField != 'name') map['sort'] = sortField;
     if (!sortAscending) map['dir'] = 'desc';
@@ -56,23 +56,21 @@ class DogQuery {
     return map;
   }
 
-  factory DogQuery.fromQueryParameters(Map<String, String> p) {
-    return DogQuery(
-      search: p['search'] ?? '',
-      breedId: int.tryParse(p['breedId'] ?? ''),
-      ownerId: int.tryParse(p['ownerId'] ?? ''),
-      includeDeleted: p['includeDeleted'] == 'true',
-      sortField: p['sort'] ?? 'name',
-      sortAscending: (p['dir'] ?? 'asc') != 'desc',
-      page: int.tryParse(p['page'] ?? '') ?? 1,
-      size: int.tryParse(p['size'] ?? '') ?? 10,
-    );
-  }
+  factory DogQuery.fromQueryParameters(Map<String, String> p) => DogQuery(
+        search: p['search'] ?? '',
+        breedId: p['breedId'],
+        ownerId: p['ownerId'],
+        includeDeleted: p['includeDeleted'] == 'true',
+        sortField: p['sort'] ?? 'name',
+        sortAscending: (p['dir'] ?? 'asc') != 'desc',
+        page: int.tryParse(p['page'] ?? '') ?? 1,
+        size: int.tryParse(p['size'] ?? '') ?? 10,
+      );
 }
 
 class CompetitionQuery {
   final String search;
-  final int? venueId;
+  final String? venueId;
   final String? discipline;
   final int page;
   final int size;
@@ -91,15 +89,12 @@ class CompetitionQuery {
     Object? discipline = _unset,
     int? page,
     int? size,
-  }) {
-    return CompetitionQuery(
-      search: search ?? this.search,
-      venueId: venueId == _unset ? this.venueId : venueId as int?,
-      discipline: discipline == _unset
-          ? this.discipline
-          : discipline as String?,
-      page: page ?? 1,
-      size: size ?? this.size,
-    );
-  }
+  }) =>
+      CompetitionQuery(
+        search: search ?? this.search,
+        venueId: venueId == _unset ? this.venueId : venueId as String?,
+        discipline: discipline == _unset ? this.discipline : discipline as String?,
+        page: page ?? 1,
+        size: size ?? this.size,
+      );
 }

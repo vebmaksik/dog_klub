@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../core/api_exceptions.dart';
-import '../core/auth_api.dart';
 import '../core/theme.dart';
+import '../state/auth_notifier.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -51,16 +50,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _error = null;
     });
     try {
-      await context.read<AuthApi>().register(
+      await context.read<AuthNotifier>().register(
             username: _username.text.trim(),
             password: _password.text,
             email: _email.text.trim(),
             fullName: _fullName.text.trim(),
           );
       if (!mounted) return;
-      context.go('/login');
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      context.go('/');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -151,7 +151,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: AppTheme.danger)),
+                    Text(_error!,
+                        style: const TextStyle(color: AppTheme.danger)),
                   ],
                   const SizedBox(height: 16),
                   SizedBox(

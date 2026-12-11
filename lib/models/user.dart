@@ -1,23 +1,35 @@
+import 'package:pocketbase/pocketbase.dart';
+
 enum UserRole {
-  reader(1, 'Читатель'),
-  librarian(2, 'Библиотекарь'),
+  reader(1, 'Пользователь'),
+  librarian(2, 'Сотрудник'),
   admin(3, 'Администратор');
 
   final int level;
   final String label;
   const UserRole(this.level, this.label);
 
-  static UserRole fromString(String? value) {
-    return switch (value) {
-      'librarian' => UserRole.librarian,
-      'admin' => UserRole.admin,
-      _ => UserRole.reader,
-    };
+  static UserRole fromPb(String raw) {
+    switch (raw) {
+      case 'admin':
+        return UserRole.admin;
+      case 'staff':
+      case 'librarian':
+        return UserRole.librarian;
+      default:
+        return UserRole.reader;
+    }
   }
+
+  String get pbValue => switch (this) {
+        UserRole.admin => 'admin',
+        UserRole.librarian => 'staff',
+        UserRole.reader => 'user',
+      };
 }
 
 class User {
-  final int id;
+  final String id;
   final String fullName;
   final String email;
   final UserRole role;
@@ -31,33 +43,29 @@ class User {
     this.username,
   });
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'fullName': fullName,
-        'email': email,
-        'role': role.name,
-        'username': username,
-      };
+  factory User.fromRecord(RecordModel r) => User(
+        id: r.id,
+        fullName: r.getStringValue('fullName').isEmpty
+            ? (r.getStringValue('name').isEmpty ? 'Пользователь' : r.getStringValue('name'))
+            : r.getStringValue('fullName'),
+        email: r.getStringValue('email'),
+        role: UserRole.fromPb(r.getStringValue('role')),
+        username: r.getStringValue('username').isEmpty ? null : r.getStringValue('username'),
+      );
 
   factory User.fromJson(Map<String, dynamic> json) => User(
-        id: json['id'] as int? ?? 0,
-        fullName: json['fullName'] as String? ?? '',
+        id: json['id'] as String? ?? '',
+        fullName: (json['fullName'] ?? json['name'] ?? '') as String,
         email: json['email'] as String? ?? '',
-        role: UserRole.fromString(json['role'] as String?),
+        role: UserRole.fromPb(json['role'] as String? ?? 'user'),
         username: json['username'] as String?,
       );
 
-  User copyWith({
-    String? fullName,
-    String? email,
-    UserRole? role,
-    String? username,
-  }) =>
-      User(
+  User copyWith({String? fullName, String? email, UserRole? role}) => User(
         id: id,
         fullName: fullName ?? this.fullName,
         email: email ?? this.email,
         role: role ?? this.role,
-        username: username ?? this.username,
+        username: username,
       );
 }

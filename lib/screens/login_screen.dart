@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../core/api_exceptions.dart';
 import '../core/theme.dart';
 import '../state/auth_notifier.dart';
 
@@ -14,7 +13,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _username = TextEditingController();
+  final _email = TextEditingController();
   final _password = TextEditingController();
   bool _saving = false;
   String? _error;
@@ -26,14 +25,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
-      await context.read<AuthNotifier>().login(_username.text.trim(), _password.text);
+      await context
+          .read<AuthNotifier>()
+          .login(_email.text.trim(), _password.text);
       if (!mounted) return;
       final from = GoRouterState.of(context).uri.queryParameters['from'];
       context.go(from ?? '/');
-    } on UnauthorizedException catch (e) {
-      setState(() => _error = e.message);
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -41,7 +41,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
-    _username.dispose();
+    _email.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -62,10 +62,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text('Вход', style: Theme.of(context).textTheme.headlineSmall),
                   const SizedBox(height: 16),
                   TextFormField(
-                    controller: _username,
-                    decoration: const InputDecoration(labelText: 'Логин'),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'Введите логин'
+                    controller: _email,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                    keyboardType: TextInputType.emailAddress,
+                    validator: (v) => (v == null || !v.contains('@'))
+                        ? 'Введите корректный Email'
                         : null,
                   ),
                   const SizedBox(height: 12),
@@ -79,7 +80,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: AppTheme.danger)),
+                    Text(_error!,
+                        style: const TextStyle(color: AppTheme.danger)),
                   ],
                   const SizedBox(height: 16),
                   SizedBox(
@@ -95,10 +97,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           : const Text('Войти'),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   TextButton(
                     onPressed: () => context.go('/register'),
-                    child: const Text('Регистрация'),
+                    child: const Text('Зарегистрироваться'),
                   ),
                 ],
               ),

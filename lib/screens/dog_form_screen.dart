@@ -1,17 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../core/api_exceptions.dart';
 import '../core/form_fields.dart';
+import '../core/pb_client.dart';
 import '../core/theme.dart';
 import '../core/validators.dart';
 import '../models/dog.dart';
-import '../repositories/api_dog_repository.dart';
-import '../repositories/api_repositories.dart';
+import '../repositories/dog_repository.dart';
 import '../state/dog_list_notifier.dart';
 
 class DogFormScreen extends StatefulWidget {
-  final int? dogId;
+  final String? dogId;
   const DogFormScreen({super.key, this.dogId});
 
   @override
@@ -22,8 +21,8 @@ class _DogFormScreenState extends State<DogFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _notes = TextEditingController();
-  int? _breedId;
-  int? _ownerId;
+  String? _breedId;
+  String? _ownerId;
   DateTime? _birthDate;
   bool _loading = true;
   bool _saving = false;
@@ -47,17 +46,21 @@ class _DogFormScreenState extends State<DogFormScreen> {
 
   Future<void> _bootstrap() async {
     try {
-      final breedRepo = context.read<ApiBreedRepository>();
-      final ownerRepo = context.read<ApiOwnerRepository>();
-      final dogRepo = context.read<ApiDogRepository>();
-
-      final breeds = await breedRepo.all();
-      final owners = await ownerRepo.all();
-      _breeds = [for (final b in breeds) DropdownOption(b.id, b.name)];
-      _owners = [for (final u in owners) DropdownOption(u.id, u.fullName)];
+      final breedRecords =
+          await pb.collection('breeds').getFullList(sort: 'name');
+      final ownerRecords =
+          await pb.collection('owners').getFullList(sort: 'fullName');
+      _breeds = [
+        for (final b in breedRecords)
+          DropdownOption(b.id, b.getStringValue('name')),
+      ];
+      _owners = [
+        for (final o in ownerRecords)
+          DropdownOption(o.id, o.getStringValue('fullName')),
+      ];
 
       if (widget.dogId != null) {
-        final dog = await dogRepo.findById(widget.dogId!);
+        final dog = await context.read<DogRepository>().findById(widget.dogId!);
         if (dog != null) {
           _name.text = dog.name;
           _notes.text = dog.notes ?? '';
@@ -66,10 +69,10 @@ class _DogFormScreenState extends State<DogFormScreen> {
           _birthDate = dog.birthDate;
         }
       }
-    } on ApiException catch (e) {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Не удалось загрузить форму: ${e.message}')),
+          SnackBar(content: Text('Не удалось загрузить форму: $e')),
         );
       }
     } finally {
@@ -88,13 +91,13 @@ class _DogFormScreenState extends State<DogFormScreen> {
     setState(() => _serverErrors = {});
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    final repo = context.read<ApiDogRepository>();
+    final repo = context.read<DogRepository>();
     final notifier = context.read<DogListNotifier>();
     final messenger = ScaffoldMessenger.of(context);
     final router = GoRouter.of(context);
     try {
       final dog = Dog(
-        id: widget.dogId ?? 0,
+        id: widget.dogId ?? '',
         name: _name.text.trim(),
         breedId: _breedId!,
         birthDate: _birthDate!,
@@ -119,19 +122,27 @@ class _DogFormScreenState extends State<DogFormScreen> {
         ),
       );
       router.go('/dogs');
-    } on ValidationException catch (e) {
+    } on Exception catch (e) {
       if (!mounted) return;
-      setState(() => _serverErrors = e.errors);
+      setState(() {
+        _serverErrors = _mapPbErrors(e.toString());
+      });
       _formKey.currentState!.validate();
-    } on ConflictException catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Map<String, String> _mapPbErrors(String raw) {
+    // PocketBase возвращает JSON с полем data, но для простоты
+    // показываем общую ошибку, если не удалось распарсить.
+    final map = <String, String>{};
+    final re = RegExp(r'"([a-zA-Z0-9_]+)"\s*:\s*\{[^}]*"message"\s*:\s*"([^"]+)"');
+    for (final m in re.allMatches(raw)) {
+      map[m.group(1)!] = m.group(2)!;
+    }
+    if (map.isEmpty) map['_'] = raw;
+    return map;
   }
 
   Future<bool> _confirmLeave() async {
@@ -187,14 +198,16 @@ class _DogFormScreenState extends State<DogFormScreen> {
             controller: _name,
             decoration: const InputDecoration(labelText: 'Кличка'),
             validator: (v) {
-              if (_serverErrors.containsKey('name')) return _serverErrors['name'];
+              if (_serverErrors.containsKey('name')) {
+                return _serverErrors['name'];
+              }
               return Validators.combine([
                 () => Validators.required(v, message: 'Введите кличку'),
                 () => Validators.maxLength(v, 40),
               ]);
             },
           ),
-          DropdownButtonFormField<int>(
+          DropdownButtonFormField<String>(
             initialValue: _breedId,
             decoration: const InputDecoration(labelText: 'Порода'),
             items: [
@@ -202,7 +215,9 @@ class _DogFormScreenState extends State<DogFormScreen> {
                 DropdownMenuItem(value: b.value, child: Text(b.label)),
             ],
             validator: (v) {
-              if (_serverErrors.containsKey('breedId')) return _serverErrors['breedId'];
+              if (_serverErrors.containsKey('breed')) {
+                return _serverErrors['breed'];
+              }
               return v == null ? 'Выберите породу' : null;
             },
             onChanged: (v) => setState(() {
@@ -210,7 +225,7 @@ class _DogFormScreenState extends State<DogFormScreen> {
               _dirty = true;
             }),
           ),
-          DropdownButtonFormField<int>(
+          DropdownButtonFormField<String>(
             initialValue: _ownerId,
             decoration: const InputDecoration(labelText: 'Владелец'),
             items: [
@@ -218,7 +233,9 @@ class _DogFormScreenState extends State<DogFormScreen> {
                 DropdownMenuItem(value: o.value, child: Text(o.label)),
             ],
             validator: (v) {
-              if (_serverErrors.containsKey('ownerId')) return _serverErrors['ownerId'];
+              if (_serverErrors.containsKey('owner')) {
+                return _serverErrors['owner'];
+              }
               return v == null ? 'Выберите владельца' : null;
             },
             onChanged: (v) => setState(() {

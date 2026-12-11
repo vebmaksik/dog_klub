@@ -1,6 +1,4 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import '../core/api_exceptions.dart';
 import '../models/dog.dart';
 import '../models/page_result.dart';
 import '../models/queries.dart';
@@ -16,31 +14,25 @@ class DogListNotifier extends ChangeNotifier {
   PageResult<Dog> _result = PageResult.empty();
   LoadStatus _status = LoadStatus.idle;
   String? _error;
-  final Set<int> _selected = {};
-  CancelToken? _cancelToken;
+  final Set<String> _selected = {};
 
   DogQuery get query => _query;
   PageResult<Dog> get result => _result;
   LoadStatus get status => _status;
   String? get error => _error;
-  Set<int> get selected => Set.unmodifiable(_selected);
+  Set<String> get selected => Set.unmodifiable(_selected);
   bool get hasSelection => _selected.isNotEmpty;
 
   Future<void> load() async {
-    _cancelToken?.cancel('Новый запрос');
-    _cancelToken = CancelToken();
     _status = LoadStatus.loading;
     _error = null;
     notifyListeners();
     try {
-      _result = await _repository.find(_query, cancelToken: _cancelToken);
+      _result = await _repository.find(_query);
       _status = LoadStatus.success;
-    } on ApiException catch (e) {
-      _error = e.message;
+    } catch (e) {
+      _error = e.toString();
       _status = LoadStatus.error;
-    } catch (_) {
-      _status = LoadStatus.error;
-      _error = 'Не удалось загрузить список';
     }
     notifyListeners();
   }
@@ -53,18 +45,25 @@ class DogListNotifier extends ChangeNotifier {
     await load();
   }
 
-  Future<void> deleteDog(int id) async {
+  Future<void> deleteDog(String id) async {
     await _repository.softDelete(id);
     _selected.remove(id);
     await load();
   }
 
-  Future<void> restoreDog(int id) async {
+  Future<void> restoreDog(String id) async {
     await _repository.restore(id);
     await load();
   }
 
-  void toggleSelection(int id) {
+  Future<void> deleteSelected() async {
+    final ids = _selected.toList();
+    await _repository.deleteMany(ids);
+    _selected.clear();
+    await load();
+  }
+
+  void toggleSelection(String id) {
     _selected.contains(id) ? _selected.remove(id) : _selected.add(id);
     notifyListeners();
   }

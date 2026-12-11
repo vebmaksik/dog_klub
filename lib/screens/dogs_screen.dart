@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../core/breakpoints.dart';
+import '../core/form_fields.dart';
+import '../core/pb_client.dart';
 import '../core/theme.dart';
-import '../data/seed_data.dart';
 import '../models/dog.dart';
 import '../models/queries.dart';
 import '../models/user.dart';
@@ -19,6 +20,8 @@ class DogsScreen extends StatefulWidget {
 }
 
 class _DogsScreenState extends State<DogsScreen> {
+  List<DropdownOption> _breedOptions = [];
+
   @override
   void initState() {
     super.initState();
@@ -29,6 +32,22 @@ class _DogsScreenState extends State<DogsScreen> {
         notifier.applyQuery(widget.initialQuery);
       }
     });
+    _loadBreeds();
+  }
+
+  Future<void> _loadBreeds() async {
+    try {
+      final records = await pb.collection('breeds').getFullList(sort: 'name');
+      if (!mounted) return;
+      setState(() {
+        _breedOptions = [
+          for (final r in records)
+            DropdownOption(r.id, r.getStringValue('name')),
+        ];
+      });
+    } catch (_) {
+      // без пород фильтр просто пуст
+    }
   }
 
   bool _sameQuery(DogQuery a, DogQuery b) {
@@ -75,10 +94,7 @@ class _DogsScreenState extends State<DogsScreen> {
       ),
     );
     if (confirmed != true) return;
-    for (final id in ids) {
-      await notifier.deleteDog(id);
-    }
-    notifier.clearSelection();
+    await notifier.deleteSelected();
   }
 
   @override
@@ -92,9 +108,17 @@ class _DogsScreenState extends State<DogsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Header(notifier: notifier, canEdit: canEdit),
+          _Header(
+            notifier: notifier,
+            canEdit: canEdit,
+            onDeleteSelected: _deleteSelected,
+          ),
           const SizedBox(height: 16),
-          _Filters(notifier: notifier, onQueryChanged: _pushQuery),
+          _Filters(
+            notifier: notifier,
+            breedOptions: _breedOptions,
+            onQueryChanged: _pushQuery,
+          ),
           const SizedBox(height: 16),
           Expanded(
             child: switch (notifier.status) {
@@ -143,7 +167,12 @@ class _DogsScreenState extends State<DogsScreen> {
 class _Header extends StatelessWidget {
   final DogListNotifier notifier;
   final bool canEdit;
-  const _Header({required this.notifier, required this.canEdit});
+  final VoidCallback onDeleteSelected;
+  const _Header({
+    required this.notifier,
+    required this.canEdit,
+    required this.onDeleteSelected,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -153,9 +182,7 @@ class _Header extends StatelessWidget {
         const Spacer(),
         if (canEdit && notifier.hasSelection)
           OutlinedButton.icon(
-            onPressed: () {
-              // Заглушка, удаление вынесено в родительский виджет
-            },
+            onPressed: onDeleteSelected,
             icon: const Icon(Icons.delete_sweep, color: AppTheme.danger),
             label: Text('Удалить выбранные (${notifier.selected.length})',
                 style: const TextStyle(color: AppTheme.danger)),
@@ -175,8 +202,13 @@ class _Header extends StatelessWidget {
 
 class _Filters extends StatefulWidget {
   final DogListNotifier notifier;
+  final List<DropdownOption> breedOptions;
   final ValueChanged<DogQuery> onQueryChanged;
-  const _Filters({required this.notifier, required this.onQueryChanged});
+  const _Filters({
+    required this.notifier,
+    required this.breedOptions,
+    required this.onQueryChanged,
+  });
 
   @override
   State<_Filters> createState() => _FiltersState();
@@ -228,7 +260,7 @@ class _FiltersState extends State<_Filters> {
           ),
           SizedBox(
             width: 220,
-            child: DropdownButtonFormField<int?>(
+            child: DropdownButtonFormField<String?>(
               isExpanded: true,
               initialValue: q.breedId,
               decoration: const InputDecoration(labelText: 'Порода'),
@@ -236,10 +268,10 @@ class _FiltersState extends State<_Filters> {
                 const DropdownMenuItem(
                     value: null,
                     child: Text('Все породы', overflow: TextOverflow.ellipsis)),
-                for (final b in seedBreeds)
+                for (final b in widget.breedOptions)
                   DropdownMenuItem(
-                      value: b.id,
-                      child: Text(b.name, overflow: TextOverflow.ellipsis)),
+                      value: b.value,
+                      child: Text(b.label, overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => widget.onQueryChanged(q.copyWith(breedId: v)),
             ),
@@ -284,9 +316,8 @@ class _DogTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final breedById = {for (final b in seedBreeds) b.id: b.name};
-    final allSelected = notifier.result.items
-        .every((d) => notifier.selected.contains(d.id));
+    final allSelected =
+        notifier.result.items.every((d) => notifier.selected.contains(d.id));
 
     return GlassCard(
       padding: EdgeInsets.zero,
@@ -338,7 +369,8 @@ class _DogTable extends StatelessWidget {
                           DataCell(Text(d.name,
                               style: const TextStyle(
                                   color: AppTheme.textPrimary))),
-                          DataCell(Text(breedById[d.breedId] ?? '—')),
+                          DataCell(Text(
+                              d.breedName.isEmpty ? '—' : d.breedName)),
                           DataCell(Text('${d.ageMonths}')),
                           DataCell(SizedBox(
                             width: 220,
@@ -390,10 +422,9 @@ class _DogCards extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final breedById = {for (final b in seedBreeds) b.id: b.name};
     return ListView.separated(
       itemCount: notifier.result.items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (context, index) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final Dog d = notifier.result.items[index];
         return MouseRegion(
@@ -419,7 +450,7 @@ class _DogCards extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(breedById[d.breedId] ?? '—',
+                Text(d.breedName.isEmpty ? '—' : d.breedName,
                     style: const TextStyle(color: AppTheme.textMuted)),
                 if (d.notes != null && d.notes!.isNotEmpty) ...[
                   const SizedBox(height: 6),

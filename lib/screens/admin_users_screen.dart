@@ -1,7 +1,5 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:kennel_club/core/api_exceptions.dart';
-import 'package:provider/provider.dart';
+import '../core/pb_client.dart';
 import '../core/theme.dart';
 import '../models/user.dart';
 
@@ -29,22 +27,14 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       _error = null;
     });
     try {
-      final r = await context.read<Dio>().get('/users', queryParameters: {
-        'size': 100,
+      final records = await pb.collection('users').getList(perPage: 100);
+      if (!mounted) return;
+      setState(() {
+        _items = records.items.map(User.fromRecord).toList();
       });
-      final data = r.data as Map<String, dynamic>;
-      _items = (data['items'] as List)
-          .whereType<Map<String, dynamic>>()
-          .map(User.fromJson)
-          .toList();
-    } on DioException catch (e) {
-      if (e.error is ApiException) {
-        _error = (e.error as ApiException).message;
-      } else {
-        _error = 'Ошибка загрузки: ${e.message}';
-      }
     } catch (e) {
-      _error = 'Неизвестная ошибка: $e';
+      if (!mounted) return;
+      setState(() => _error = 'Ошибка загрузки: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -65,6 +55,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                 child: CircularProgressIndicator(color: AppTheme.accent))
           else if (_error != null)
             Text(_error!, style: const TextStyle(color: AppTheme.danger))
+          else if (_items.isEmpty)
+            const Text('Пользователей нет',
+                style: TextStyle(color: AppTheme.textMuted))
           else
             for (final u in _items)
               GlassCard(
@@ -77,8 +70,10 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                         children: [
                           Text(u.fullName,
                               style: Theme.of(context).textTheme.titleMedium),
-                          Text('${u.username} · ${u.email}',
-                              style: const TextStyle(color: AppTheme.textMuted)),
+                          Text(
+                              '${u.username ?? '—'} · ${u.email}',
+                              style:
+                                  const TextStyle(color: AppTheme.textMuted)),
                         ],
                       ),
                     ),

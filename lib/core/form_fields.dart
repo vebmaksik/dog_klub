@@ -27,7 +27,7 @@ class FieldSpec {
 }
 
 class DropdownOption {
-  final int value;
+  final String value;
   final String label;
   const DropdownOption(this.value, this.label);
 }
@@ -116,13 +116,11 @@ class EntityFormScaffold extends StatelessWidget {
   }
 }
 
-/// Универсальное поле формы, построенное по [FieldSpec].
-/// Позволяет описать форму списком спецификаций.
 class DynamicFormField extends StatelessWidget {
   final FieldSpec spec;
   final String? initialText;
-  final int? initialDropdown;
-  final List<int> initialMulti;
+  final String? initialDropdown;
+  final List<String> initialMulti;
   final DateTime? initialDate;
   final void Function(String key, dynamic value) onChanged;
   final String? Function(dynamic value)? extraValidator;
@@ -142,55 +140,54 @@ class DynamicFormField extends StatelessWidget {
   Widget build(BuildContext context) {
     return switch (spec.kind) {
       FieldKind.text || FieldKind.email || FieldKind.integer => TextFormField(
-        initialValue: initialText,
-        keyboardType: spec.kind == FieldKind.integer
-            ? TextInputType.number
-            : (spec.kind == FieldKind.email
+          initialValue: initialText,
+          keyboardType: spec.kind == FieldKind.integer
+              ? TextInputType.number
+              : (spec.kind == FieldKind.email
                   ? TextInputType.emailAddress
                   : TextInputType.text),
-        decoration: InputDecoration(labelText: spec.label, hintText: spec.hint),
-        onChanged: (v) => onChanged(spec.key, v),
-        validator: (v) {
-          final base = _validateText(v);
-          if (base != null) return base;
-          return extraValidator?.call(v);
-        },
-      ),
+          decoration:
+              InputDecoration(labelText: spec.label, hintText: spec.hint),
+          onChanged: (v) => onChanged(spec.key, v),
+          validator: (v) {
+            final base = _validateText(v);
+            if (base != null) return base;
+            return extraValidator?.call(v);
+          },
+        ),
       FieldKind.date => _DateField(
-        spec: spec,
-        initial: initialDate,
-        onChanged: (d) => onChanged(spec.key, d),
-        validator: extraValidator,
-      ),
-      FieldKind.dropdown => DropdownButtonFormField<int>(
-        initialValue: initialDropdown,
-        decoration: InputDecoration(labelText: spec.label),
-        items: [
-          for (final o in spec.options)
-            DropdownMenuItem(value: o.value, child: Text(o.label)),
-        ],
-        validator: (v) {
-          if (spec.required && v == null) {
-            return 'Выберите ${spec.label.toLowerCase()}';
-          }
-          return extraValidator?.call(v);
-        },
-        onChanged: (v) {
-          onChanged(spec.key, v);
-        },
-      ),
+          spec: spec,
+          initial: initialDate,
+          onChanged: (d) => onChanged(spec.key, d),
+          validator: extraValidator,
+        ),
+      FieldKind.dropdown => DropdownButtonFormField<String>(
+          initialValue: initialDropdown,
+          decoration: InputDecoration(labelText: spec.label),
+          items: [
+            for (final o in spec.options)
+              DropdownMenuItem(value: o.value, child: Text(o.label)),
+          ],
+          validator: (v) {
+            if (spec.required && v == null) {
+              return 'Выберите ${spec.label.toLowerCase()}';
+            }
+            return extraValidator?.call(v);
+          },
+          onChanged: (v) => onChanged(spec.key, v),
+        ),
       FieldKind.multiSelect => MultiSelectField(
-        label: spec.label,
-        options: spec.options,
-        value: initialMulti,
-        onChanged: (v) => onChanged(spec.key, v),
-        validator: (v) {
-          if (spec.required && v.isEmpty) {
-            return 'Выберите хотя бы один элемент';
-          }
-          return extraValidator?.call(v);
-        },
-      ),
+          label: spec.label,
+          options: spec.options,
+          value: initialMulti,
+          onChanged: (v) => onChanged(spec.key, v),
+          validator: (v) {
+            if (spec.required && v.isEmpty) {
+              return 'Выберите хотя бы один элемент';
+            }
+            return extraValidator?.call(v);
+          },
+        ),
     };
   }
 
@@ -281,8 +278,8 @@ class _DateFieldState extends State<_DateField> {
               _value == null
                   ? 'Не выбрана'
                   : '${_value!.day.toString().padLeft(2, '0')}.'
-                        '${_value!.month.toString().padLeft(2, '0')}.'
-                        '${_value!.year}',
+                      '${_value!.month.toString().padLeft(2, '0')}.'
+                      '${_value!.year}',
             ),
           ),
         );
@@ -294,9 +291,9 @@ class _DateFieldState extends State<_DateField> {
 class MultiSelectField extends StatelessWidget {
   final String label;
   final List<DropdownOption> options;
-  final List<int> value;
-  final ValueChanged<List<int>> onChanged;
-  final String? Function(List<int>)? validator;
+  final List<String> value;
+  final ValueChanged<List<String>> onChanged;
+  final String? Function(List<String>)? validator;
 
   const MultiSelectField({
     super.key,
@@ -309,7 +306,7 @@ class MultiSelectField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FormField<List<int>>(
+    return FormField<List<String>>(
       initialValue: value,
       validator: (v) => validator?.call(v ?? const []),
       builder: (field) {
@@ -328,7 +325,7 @@ class MultiSelectField extends StatelessWidget {
                   label: Text(o.label),
                   selected: (field.value ?? const []).contains(o.value),
                   onSelected: (_) {
-                    final next = [...(field.value ?? const <int>[])];
+                    final next = [...(field.value ?? const <String>[])];
                     next.contains(o.value)
                         ? next.remove(o.value)
                         : next.add(o.value);

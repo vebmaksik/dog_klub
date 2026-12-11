@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
+import 'package:pocketbase/pocketbase.dart';
+import '../core/pb_client.dart';
 import '../core/theme.dart';
-import '../models/breed.dart';
-import '../models/page_result.dart';
-import '../repositories/api_repositories.dart';
 
 class BreedsScreen extends StatefulWidget {
   const BreedsScreen({super.key});
@@ -14,13 +11,9 @@ class BreedsScreen extends StatefulWidget {
 }
 
 class _BreedsScreenState extends State<BreedsScreen> {
-  final _searchController = TextEditingController();
-  PageResult<Breed> _result = PageResult.empty();
-  final Set<int> _selected = {};
   bool _loading = true;
   String? _error;
-  int _page = 1;
-  static const _size = 10;
+  List<RecordModel> _items = [];
 
   @override
   void initState() {
@@ -33,51 +26,20 @@ class _BreedsScreenState extends State<BreedsScreen> {
       _loading = true;
       _error = null;
     });
-    final repo = context.read<ApiBreedRepository>();
     try {
-      final result = await repo.find(_searchController.text, _page, _size);
+      final records = await pb.collection('breeds').getFullList(sort: 'name');
       if (!mounted) return;
       setState(() {
-        _result = result;
-        _selected.clear();
+        _items = records;
+        _loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() {
+        _error = 'Ошибка загрузки: $e';
+        _loading = false;
+      });
     }
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _toggle(int id) {
-    setState(() {
-      _selected.contains(id) ? _selected.remove(id) : _selected.add(id);
-    });
-  }
-
-  Future<void> _deleteMany() async {
-    if (_selected.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Удалить выбранные?'),
-        content: Text('Будет удалено пород: ${_selected.length}'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Удалить')),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    final repo = context.read<ApiBreedRepository>();
-    await repo.deleteMany(_selected.toList());
-    _selected.clear();
-    await _load();
   }
 
   @override
@@ -91,104 +53,77 @@ class _BreedsScreenState extends State<BreedsScreen> {
             children: [
               Text('Породы', style: Theme.of(context).textTheme.headlineSmall),
               const Spacer(),
-              if (_selected.isNotEmpty)
-                OutlinedButton.icon(
-                  onPressed: _deleteMany,
-                  icon: const Icon(Icons.delete_sweep, color: AppTheme.danger),
-                  label: Text('Удалить выбранные (${_selected.length})', style: const TextStyle(color: AppTheme.danger)),
-                ),
-              const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: () async {
-                  await context.push('/breeds/new');
-                  if (!mounted) return;
-                  await _load();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Добавление пород в разработке')),
+                  );
                 },
                 icon: const Icon(Icons.add),
                 label: const Text('Добавить'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          GlassCard(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                labelText: 'Поиск по названию или группе',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onSubmitted: (_) { _page = 1; _load(); },
-            ),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator(color: AppTheme.accent))
+                ? const Center(
+                    child: CircularProgressIndicator(color: AppTheme.accent))
                 : _error != null
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.danger)),
+                            Text(_error!,
+                                textAlign: TextAlign.center,
+                                style:
+                                    const TextStyle(color: AppTheme.danger)),
                             const SizedBox(height: 12),
-                            FilledButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Повторить')),
+                            FilledButton.icon(
+                              onPressed: _load,
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Повторить'),
+                            ),
                           ],
                         ),
                       )
-                    : _result.items.isEmpty
-                        ? const Center(child: Text('Пород не найдено', style: TextStyle(color: AppTheme.textMuted)))
+                    : _items.isEmpty
+                        ? const Center(
+                            child: Text('Пород нет',
+                                style: TextStyle(color: AppTheme.textMuted)))
                         : ListView.separated(
-                            itemCount: _result.items.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemCount: _items.length,
+                            separatorBuilder: (context, index) =>
+                                const SizedBox(height: 8),
                             itemBuilder: (context, index) {
-                              final b = _result.items[index];
+                              final b = _items[index];
                               return GlassCard(
                                 padding: const EdgeInsets.all(14),
                                 child: Row(
                                   children: [
-                                    Checkbox(value: _selected.contains(b.id), onChanged: (_) => _toggle(b.id)),
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          Text(b.name, style: Theme.of(context).textTheme.titleMedium),
+                                          Text(b.getStringValue('name'),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleMedium),
                                           const SizedBox(height: 4),
-                                          Text('Группа: ${b.group}', style: const TextStyle(color: AppTheme.textMuted)),
+                                          Text(
+                                            'Группа: ${b.getStringValue('group')}',
+                                            style: const TextStyle(
+                                                color: AppTheme.textMuted),
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                    TextButton.icon(
-                                      onPressed: () async {
-                                        await context.push('/breeds/${b.id}/edit');
-                                        if (!mounted) return;
-                                        await _load();
-                                      },
-                                      icon: const Icon(Icons.edit, size: 18, color: AppTheme.accentSoft),
-                                      label: const Text('Изменить'),
                                     ),
                                   ],
                                 ),
                               );
                             },
                           ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Text('Всего: ${_result.total}', style: const TextStyle(color: AppTheme.textMuted)),
-              const SizedBox(width: 16),
-              IconButton(
-                onPressed: _result.hasPrevious ? () { _page = _result.page - 1; _load(); } : null,
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Text('${_result.page} / ${_result.totalPages}', style: const TextStyle(color: AppTheme.textPrimary)),
-              IconButton(
-                onPressed: _result.hasNext ? () { _page = _result.page + 1; _load(); } : null,
-                icon: const Icon(Icons.chevron_right),
-              ),
-            ],
           ),
         ],
       ),

@@ -1,15 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
-import '../core/api_exceptions.dart';
 import '../core/form_fields.dart';
+import '../core/pb_client.dart';
 import '../core/theme.dart';
-import '../data/seed_data.dart';
-import '../models/competition.dart';
-import '../repositories/api_repositories.dart';
 
 class CompetitionFormScreen extends StatefulWidget {
-  final int? id;
+  final String? id;
   const CompetitionFormScreen({super.key, this.id});
 
   @override
@@ -20,9 +16,9 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _discipline = TextEditingController();
-  DateTime _date = DateTime(2026, 12, 12);
-  int? _venueId;
-  List<int> _dogIds = [];
+  DateTime _date = DateTime.now();
+  String? _venueId;
+  List<String> _dogIds = [];
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
@@ -39,29 +35,38 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
     _discipline.addListener(_markDirty);
   }
 
-  void _markDirty() { if (!_dirty) setState(() => _dirty = true); }
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
 
   Future<void> _bootstrap() async {
     try {
-      final venueRepo = context.read<ApiVenueRepository>();
-      final venues = await venueRepo.all();
-      _venues = [for (final v in venues) DropdownOption(v.id, v.name)];
-      _dogs = [for (final d in seedDogs) DropdownOption(d.id, d.name)];
+      final venues = await pb.collection('venues').getFullList(sort: 'name');
+      final dogs = await pb.collection('dogs').getFullList(sort: 'name');
+      _venues = [
+        for (final v in venues) DropdownOption(v.id, v.getStringValue('name')),
+      ];
+      _dogs = [
+        for (final d in dogs) DropdownOption(d.id, d.getStringValue('name')),
+      ];
 
       if (widget.id != null) {
-        final repo = context.read<ApiCompetitionRepository>();
-        final c = await repo.byId(widget.id!);
-        if (c != null) {
-          _title.text = c.title;
-          _discipline.text = c.discipline;
-          _date = c.date;
-          _venueId = c.venueId;
-          final entries = await repo.entries(widget.id!);
-          _dogIds = entries.map((e) => e['dogId'] as int).toList();
-        }
+        final c = await pb.collection('competitions').getOne(widget.id!);
+        _title.text = c.getStringValue('title');
+        _discipline.text = c.getStringValue('discipline');
+        _date = c.get<DateTime>('date').toLocal();
+        _venueId = c.getStringValue('venue');
+        final entries = await pb
+            .collection('competition_entries')
+            .getFullList(filter: 'competition = "${widget.id}"');
+        _dogIds = entries.map((e) => e.getStringValue('dog')).toList();
       }
-    } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось загрузить форму: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -79,33 +84,49 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
     if (!_formKey.currentState!.validate()) return;
     if (_venueId == null) return;
     setState(() => _saving = true);
-    final repo = context.read<ApiCompetitionRepository>();
     final messenger = ScaffoldMessenger.of(context);
     final router = GoRouter.of(context);
     try {
-      final comp = Competition(
-        id: widget.id ?? 0,
-        title: _title.text.trim(),
-        date: _date,
-        venueId: _venueId!,
-        discipline: _discipline.text.trim(),
-      );
+      final body = {
+        'title': _title.text.trim(),
+        'discipline': _discipline.text.trim(),
+        'date': _date.toIso8601String(),
+        'venue': _venueId,
+      };
+      String compId;
       if (widget.id == null) {
-        await repo.create(comp, _dogIds);
+        final r = await pb.collection('competitions').create(body: body);
+        compId = r.id;
       } else {
-        await repo.update(comp, _dogIds);
+        await pb.collection('competitions').update(widget.id!, body: body);
+        compId = widget.id!;
       }
+
+      final old = await pb
+          .collection('competition_entries')
+          .getFullList(filter: 'competition = "$compId"');
+      for (final e in old) {
+        if (!_dogIds.contains(e.getStringValue('dog'))) {
+          await pb.collection('competition_entries').delete(e.id);
+        }
+      }
+      for (final dogId in _dogIds) {
+        final exists = old.any((e) => e.getStringValue('dog') == dogId);
+        if (!exists) {
+          await pb.collection('competition_entries').create(body: {
+            'competition': compId,
+            'dog': dogId,
+            'status': 'pending',
+          });
+        }
+      }
+
       if (!mounted) return;
       _dirty = false;
       router.go('/competitions');
-    } on ValidationException catch (e) {
+    } on Exception catch (e) {
       if (!mounted) return;
-      setState(() => _serverErrors = e.errors);
-      _formKey.currentState!.validate();
-    } on ConflictException catch (e) {
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } on ApiException catch (e) {
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger.showSnackBar(SnackBar(content: Text('Ошибка сохранения: $e')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -119,8 +140,14 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
         title: const Text('Несохранённые изменения'),
         content: const Text('Уйти без сохранения?'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Остаться')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Уйти')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Остаться'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Уйти'),
+          ),
         ],
       ),
     );
@@ -129,7 +156,10 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator(color: AppTheme.accent));
+    if (_loading) {
+      return const Center(
+          child: CircularProgressIndicator(color: AppTheme.accent));
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -155,7 +185,9 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
             controller: _title,
             decoration: const InputDecoration(labelText: 'Название'),
             validator: (v) {
-              if (_serverErrors.containsKey('title')) return _serverErrors['title'];
+              if (_serverErrors.containsKey('title')) {
+                return _serverErrors['title'];
+              }
               return v == null || v.trim().isEmpty ? 'Введите название' : null;
             },
           ),
@@ -163,8 +195,12 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
             controller: _discipline,
             decoration: const InputDecoration(labelText: 'Дисциплина'),
             validator: (v) {
-              if (_serverErrors.containsKey('discipline')) return _serverErrors['discipline'];
-              return v == null || v.trim().isEmpty ? 'Введите дисциплину' : null;
+              if (_serverErrors.containsKey('discipline')) {
+                return _serverErrors['discipline'];
+              }
+              return v == null || v.trim().isEmpty
+                  ? 'Введите дисциплину'
+                  : null;
             },
           ),
           InkWell(
@@ -177,36 +213,42 @@ class _CompetitionFormScreenState extends State<CompetitionFormScreen> {
               );
               if (picked != null) {
                 if (!mounted) return;
-                setState(() { _date = picked; _dirty = true; });
+                setState(() {
+                  _date = picked;
+                  _dirty = true;
+                });
               }
             },
             child: InputDecorator(
               decoration: const InputDecoration(labelText: 'Дата'),
-              child: Text('${_date.day.toString().padLeft(2, '0')}.${_date.month.toString().padLeft(2, '0')}.${_date.year}'),
+              child: Text(
+                  '${_date.day.toString().padLeft(2, '0')}.'
+                  '${_date.month.toString().padLeft(2, '0')}.'
+                  '${_date.year}'),
             ),
           ),
-          DropdownButtonFormField<int>(
+          DropdownButtonFormField<String>(
             initialValue: _venueId,
             decoration: const InputDecoration(labelText: 'Площадка'),
             items: [
               for (final v in _venues)
                 DropdownMenuItem(value: v.value, child: Text(v.label)),
             ],
-            validator: (v) {
-              if (_serverErrors.containsKey('venueId')) return _serverErrors['venueId'];
-              return v == null ? 'Выберите площадку' : null;
-            },
-            onChanged: (v) => setState(() { _venueId = v; _dirty = true; }),
+            validator: (v) => v == null ? 'Выберите площадку' : null,
+            onChanged: (v) => setState(() {
+              _venueId = v;
+              _dirty = true;
+            }),
           ),
           MultiSelectField(
             label: 'Собаки-участники',
             options: _dogs,
             value: _dogIds,
-            onChanged: (v) => setState(() { _dogIds = v; _dirty = true; }),
-            validator: (v) {
-              if (_serverErrors.containsKey('dogIds')) return _serverErrors['dogIds'];
-              return v.isEmpty ? 'Выберите хотя бы одну собаку' : null;
-            },
+            onChanged: (v) => setState(() {
+              _dogIds = v;
+              _dirty = true;
+            }),
+            validator: (v) => v.isEmpty ? 'Выберите хотя бы одну собаку' : null,
           ),
         ],
       ),
